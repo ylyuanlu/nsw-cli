@@ -1,0 +1,122 @@
+#!/usr/bin/env bats
+# git 适配器回归用例 —— 覆盖 I1 / I2 / I3 / I5 / I6
+# 每条都来自一次真实踩坑（docs/pitfalls.md）
+
+load helpers
+
+@test "同一 base 的两条 insteadOf 都能保留（I3 坑 6）" {
+  proxy_up 51081
+  nsw_run use mirror ghproxy.net git
+  [ "$status" -eq 0 ]
+
+  run git config --global --get-all 'url.https://ghproxy.net/https://github.com/.insteadOf'
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 2 ]
+  [ "${lines[0]}" = "https://github.com/" ]
+  [ "${lines[1]}" = "git@github.com:" ]
+}
+
+@test "base 不带任何后缀，URL 不被污染（I2 坑 5）" {
+  proxy_up 51081
+  nsw_run use mirror ghproxy.net git
+
+  run git ls-remote --get-url https://github.com/octocat/Hello-World
+  [ "$output" = "https://ghproxy.net/https://github.com/octocat/Hello-World" ]
+}
+
+@test "git@ 与 https:// 两种输入都被改写到同一镜像（I3 坑 6）" {
+  proxy_up 51081
+  nsw_run use mirror ghproxy.net git
+
+  run git ls-remote --get-url git@github.com:octocat/Hello-World
+  [ "$output" = "https://ghproxy.net/https://github.com/octocat/Hello-World" ]
+
+  run git ls-remote --get-url https://github.com/octocat/Hello-World
+  [ "$output" = "https://ghproxy.net/https://github.com/octocat/Hello-World" ]
+}
+
+@test "切换通道后另一通道的规则完全清除（I1 坑 7）" {
+  proxy_up 51081
+  nsw_run use mirror ghproxy.net git
+  nsw_run use proxy git
+  [ "$status" -eq 0 ]
+
+  run git config --global --get-regexp '^url\..*\.insteadof$'
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+
+  run git config --global --get http.proxy
+  [ "$output" = "http://127.0.0.1:51081" ]
+}
+
+@test "探测不到代理时绝不设置代理（I5 坑 4）" {
+  proxy_down 51081
+  nsw_run use proxy git
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"未设置任何代理"* ]]
+
+  run git config --global --get http.proxy
+  [ "$status" -ne 0 ]
+}
+
+@test "代理端口变化后能自动重新发现（I4 坑 3）" {
+  proxy_up 51081
+  nsw_run use proxy git
+  run git config --global --get http.proxy
+  [ "$output" = "http://127.0.0.1:51081" ]
+
+  proxy_up 51099
+  nsw_run use proxy git
+  run git config --global --get http.proxy
+  [ "$output" = "http://127.0.0.1:51099" ]
+}
+
+@test "遗留的旧格式 insteadOf 规则能被清理（I6 坑 8）" {
+  # 旧实现留下的两类历史配置：带数字后缀的 base、HTTPS→SSH 改写
+  git config --global 'url.https://ghproxy.net/https://github.com/1.insteadOf' 'https://github.com/'
+  git config --global 'url.git@github.com:.insteadOf' 'https://github.com/'
+
+  proxy_up 51081
+  nsw_run use off git
+  [ "$status" -eq 0 ]
+
+  run git config --global --get-regexp '^url\..*\.insteadof$'
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+}
+
+@test "代理不可用时 auto 自动降级到镜像（I5 坑 4）" {
+  proxy_down 51081
+  nsw_run use auto git
+  [ "$status" -eq 0 ]
+
+  run git config --global --get http.proxy
+  [ "$status" -ne 0 ]
+
+  run git config --global --get-regexp '^url\..*\.insteadof$'
+  [ "$status" -eq 0 ]
+}
+
+@test "代理可用时 auto 选择代理而非镜像" {
+  proxy_up 51081
+  nsw_run use auto git
+  [ "$status" -eq 0 ]
+
+  run git config --global --get http.proxy
+  [ "$output" = "http://127.0.0.1:51081" ]
+
+  run git config --global --get-regexp '^url\..*\.insteadof$'
+  [ "$status" -ne 0 ]
+}
+
+@test "proxy 通道补齐传输调优参数（坑 9 / 坑 10）" {
+  proxy_up 51081
+  nsw_run use proxy git
+
+  run git config --global --get http.maxRequests
+  [ "$output" = "1" ]
+  run git config --global --get http.lowSpeedLimit
+  [ "$output" = "0" ]
+  run git config --global --get http.lowSpeedTime
+  [ "$output" = "999999" ]
+}

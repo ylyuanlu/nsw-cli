@@ -1,0 +1,17 @@
+# macOS
+.DS_Store
+
+# 内部分析文档（不进仓库）
+/方案.md
+/HANDOVER.md
+/设计*.md
+
+# 测试产物
+/tmp/
+*.tmp
+*.bak
+
+# 编辑器
+.idea/
+.vscode/
+*.swp

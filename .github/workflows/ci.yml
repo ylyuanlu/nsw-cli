@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: macOS ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # v0.1 仅支持 macOS。两个版本都跑：scutil --proxy 输出与 BSD 工具行为存在细微差异。
+        os: [macos-14, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装测试依赖
+        run: brew install shellcheck bats-core
+
+      # 显式列出文件，避免把 tests/*.bats 当成 shell 脚本做检查
+      - name: 静态检查
+        run: |
+          shellcheck -x \
+            bin/nsw \
+            install.sh \
+            uninstall.sh \
+            lib/*.sh \
+            lib/adapters/*.sh \
+            platform/darwin.sh
+
+      - name: 单元与集成测试
+        run: bats tests/

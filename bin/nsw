@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# nsw —— GitHub 加速器 · CLI 入口
+# 让 git / npm / pip 走对通道：代理端口自动发现，代理不可用时自动降级到镜像。
+
+set -u
+
+# 解析自身真实路径（支持被软链到 ~/.local/bin），定位仓库根目录
+nsw__self_dir() {
+  local src=$1 dir
+  while [ -L "$src" ]; do
+    dir=$(cd -P "$(dirname "$src")" >/dev/null 2>&1 && pwd)
+    src=$(readlink "$src")
+    case $src in
+      /*) ;;
+      *) src="$dir/$src" ;;
+    esac
+  done
+  cd -P "$(dirname "$src")" >/dev/null 2>&1 && pwd
+}
+
+NSW_ROOT=$(dirname "$(nsw__self_dir "$0")")
+export NSW_ROOT
+
+. "$NSW_ROOT/lib/ui.sh"
+
+NSW_OS=$(uname -s | tr '[:upper:]' '[:lower:]')
+NSW_PLATFORM_FILE="$NSW_ROOT/platform/$NSW_OS.sh"
+if [ ! -f "$NSW_PLATFORM_FILE" ]; then
+  nsw_err "v0.1 仅支持 macOS（当前: ${NSW_OS}）"
+  exit 1
+fi
+
+# shellcheck source=/dev/null
+. "$NSW_PLATFORM_FILE"
+. "$NSW_ROOT/lib/config.sh"
+. "$NSW_ROOT/lib/detect.sh"
+. "$NSW_ROOT/lib/core.sh"
+. "$NSW_ROOT/lib/adapters/git.sh"
+. "$NSW_ROOT/lib/adapters/npm.sh"
+. "$NSW_ROOT/lib/adapters/pip.sh"
+. "$NSW_ROOT/lib/bench.sh"
+. "$NSW_ROOT/lib/doctor.sh"
+
+NSW_VERSION='0.1.0'
+
+nsw_usage() {
+  cat <<'USAGE'
+nsw —— 让 git / npm / pip 走对通道
+
+用法:
+  nsw status                  全景：系统代理 + 各工具当前通道
+  nsw use <通道> [镜像] [工具]  切换通道：default | auto | proxy | mirror | off
+  nsw clone <url> [参数]       一次性自动选路：代理可用走代理，否则镜像
+  nsw bench                   探测各候选通道此刻是否可用
+  nsw doctor                  检查配置冲突与残留
+  nsw test <工具>              用真实请求验证 git | npm | pip 是否生效
+
+示例:
+  nsw use default             按出厂策略下发（git 镜像 / npm 直连 / pip 镜像）
+  nsw use auto                全部自动：代理可用走代理，不可用降级镜像
+  nsw use mirror              强制镜像（代理到期后）
+  nsw use mirror gh-proxy.com 指定镜像
+  nsw use off npm             只把 npm 切回直连
+
+通道说明:
+  default 每个工具各自的出厂策略（推荐日常使用）
+  auto    代理可用则代理，否则镜像
+  proxy   强制代理；探测不到代理时不设置任何代理（避免 Failed to connect）
+  mirror  强制镜像
+  off     直连，清空全部代理与镜像配置
+USAGE
+}
+
+nsw_main() {
+  local cmd=${1:-}
+  case $cmd in
+    status)             nsw_cmd_status ;;
+    use)       shift;   nsw_cmd_use "$@" ;;
+    clone)     shift;   nsw_cmd_clone "$@" ;;
+    bench)              nsw_cmd_bench ;;
+    doctor)             nsw_cmd_doctor ;;
+    test)      shift;   nsw_cmd_test "$@" ;;
+    version|--version|-v)
+      printf 'nsw %s\n' "$NSW_VERSION" ;;
+    help|--help|-h|'')
+      nsw_usage ;;
+    *)
+      nsw_err "未知命令: $cmd"
+      nsw_usage >&2
+      return 2 ;;
+  esac
+}
+
+nsw_main "$@"
+exit $?

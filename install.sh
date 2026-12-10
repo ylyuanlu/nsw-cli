@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# nsw 安装脚本（macOS）
+#   ./install.sh           正常安装
+#   ./install.sh --check   只读预检：不修改任何东西，仅报告将要做什么
+#
+# 7 项设计（参考 nvm / openclaw）：
+#   1 幂等，重复执行不重复写 profile
+#   2 写 profile 用 [ -s ... ] && . ... 形式，文件缺失不报错
+#   3 修改任何用户配置前先备份
+#   4 profile 探测失败就打印手动步骤，不猜
+#   5 平台预检：非 macOS 直接退出
+#   6 set -euo pipefail
+#   7 拒绝被 source 执行
+
+set -euo pipefail
+
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+  printf 'nsw: 请直接执行 ./install.sh，不要 source 它\n' >&2
+  # 被 source 时用 return，直接执行时用 exit（下面这行是给 source 分支用的）
+  # shellcheck disable=SC2317
+  return 1 2>/dev/null || exit 1
+fi
+
+NSW_SRC=$(cd "$(dirname "$0")" && pwd -P)
+NSW_BIN_DIR="$HOME/.local/bin"
+NSW_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/nsw"
+NSW_LINK="$NSW_BIN_DIR/nsw"
+CHECK=0
+if [ "${1:-}" = "--check" ]; then
+  CHECK=1
+fi
+
+step() { printf '\n▸ %s\n' "$*"; }
+say()  { printf '    %s\n' "$*"; }
+die()  { printf '    ✗ %s\n' "$*" >&2; exit 1; }
+
+printf '\nnsw 安装器%s\n' "$([ "$CHECK" = "1" ] && printf '（只读预检，不会修改任何文件）')"
+printf '  源目录: %s\n' "$NSW_SRC"
+
+# ── 1. 平台预检 ────────────────────────────────────────────
+step '平台检查'
+[ "$(uname -s)" = 'Darwin' ] || die "v0.1 仅支持 macOS（当前: $(uname -s)）"
+say "macOS $(sw_vers -productVersion) ($(uname -m))"
+
+# ── 2. 依赖检查 ────────────────────────────────────────────
+step '依赖检查'
+missing=''
+for dep in git curl nc; do
+  if command -v "$dep" >/dev/null 2>&1; then
+    say "✓ $dep"
+  else
+    say "✗ $dep 缺失"
+    missing="$missing $dep"
+  fi
+done
+[ -z "$missing" ] || die "缺少依赖:${missing}（macOS 自带的 git/curl/nc 即可，请检查 PATH）"
+
+# ── 3. 备份将被改动的配置 ──────────────────────────────────
+step '备份现有配置'
+BACKUP_DIR="$NSW_CONFIG_DIR/backup/$(date +%Y%m%d-%H%M%S)"
+targets=(
+  "$HOME/.gitconfig"
+  "$HOME/.npmrc"
+  "${XDG_CONFIG_HOME:-$HOME/.config}/pip/pip.conf"
+  "$HOME/Library/Application Support/pip/pip.conf"
+  "$HOME/.pip/pip.conf"
+)
+backed=''
+for f in "${targets[@]}"; do
+  [ -f "$f" ] || continue
+  if [ "$CHECK" = "1" ]; then
+    say "[预检] 将备份 $f"
+  else
+    mkdir -p "$BACKUP_DIR"
+    cp -p "$f" "$BACKUP_DIR/$(printf '%s' "${f#"$HOME"/}" | tr '/' '_')" \
+      || die "备份失败: ${f}（已中止，不冒险改配置）"
+    say "✓ $f"
+  fi
+  backed='1'
+done
+[ -n "$backed" ] || say '（没有需要备份的配置）'
+[ "$CHECK" = "1" ] || [ -z "$backed" ] || say "备份目录: $BACKUP_DIR"
+
+# ── 4. 初始化用户配置 ──────────────────────────────────────
+step '初始化配置'
+if [ -f "$NSW_CONFIG_DIR/config.ini" ]; then
+  say "已存在，保持不变: $NSW_CONFIG_DIR/config.ini"
+elif [ "$CHECK" = "1" ]; then
+  say "[预检] 将创建 $NSW_CONFIG_DIR/config.ini（git=auto / npm=off / pip=mirror）"
+else
+  mkdir -p "$NSW_CONFIG_DIR"
+  cp "$NSW_SRC/config/nsw.conf" "$NSW_CONFIG_DIR/config.ini"
+  say "✓ $NSW_CONFIG_DIR/config.ini"
+fi
+
+# ── 5. 建立命令软链 ────────────────────────────────────────
+step '安装命令'
+if [ -L "$NSW_LINK" ] && [ "$(readlink "$NSW_LINK")" = "$NSW_SRC/bin/nsw" ]; then
+  say "软链已存在且指向正确，跳过"
+else
+  if [ -e "$NSW_LINK" ] && [ ! -L "$NSW_LINK" ]; then
+    say "⚠ $NSW_LINK 已存在且不是软链，跳过（请自行处理）"
+  elif [ "$CHECK" = "1" ]; then
+    say "[预检] 将创建软链 $NSW_LINK → $NSW_SRC/bin/nsw"
+  else
+    mkdir -p "$NSW_BIN_DIR"
+    ln -sfn "$NSW_SRC/bin/nsw" "$NSW_LINK"
+    chmod +x "$NSW_SRC/bin/nsw"
+    say "✓ $NSW_LINK → $NSW_SRC/bin/nsw"
+  fi
+fi
+
+# ── 6. shell 集成（幂等 + 探测失败不猜）────────────────────
+step 'shell 集成'
+PROFILE=''
+for cand in "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.bashrc"; do
+  if [ -f "$cand" ]; then
+    PROFILE=$cand
+    break
+  fi
+done
+
+BLOCK_BEGIN='# >>> nsw >>>'
+BLOCK_END='# <<< nsw <<<'
+
+if [ -z "$PROFILE" ]; then
+  say '未能探测到 shell 配置文件，请手动把下面三行加入你的 profile：'
+  printf '\n    %s\n    export NSW_DIR="%s"\n    [ -s "%s/lib/init.sh" ] && . "%s/lib/init.sh"\n    %s\n\n' \
+    "$BLOCK_BEGIN" "$NSW_SRC" "$NSW_SRC" "$NSW_SRC" "$BLOCK_END"
+elif grep -qF "$BLOCK_BEGIN" "$PROFILE"; then
+  say "已集成，跳过: $PROFILE"
+elif [ "$CHECK" = "1" ]; then
+  say "[预检] 将向 $PROFILE 追加 nsw 集成块"
+else
+  {
+    printf '\n%s\n' "$BLOCK_BEGIN"
+    printf 'export NSW_DIR="%s"\n' "$NSW_SRC"
+    # shellcheck disable=SC2016  # 这里要写入的是字面量，不能现在展开
+    printf '[ -s "$NSW_DIR/lib/init.sh" ] && . "$NSW_DIR/lib/init.sh"\n'
+    printf '%s\n' "$BLOCK_END"
+  } >> "$PROFILE"
+  say "✓ 已写入 $PROFILE"
+fi
+
+# ── 7. 完成 ────────────────────────────────────────────────
+step '完成'
+if [ "$CHECK" = "1" ]; then
+  say '预检结束，未修改任何文件。去掉 --check 即可正式安装。'
+else
+  say '重新打开终端（或 source 你的 profile）后即可使用：'
+  say '  nsw status'
+  say '  nsw use default'
+  say '  nsw bench'
+fi
+printf '\n'
