@@ -138,6 +138,7 @@ probe_timeout = 20       # 探测超时（秒），镜像首包可能就要十�
 | `git clone` 报 `Failed to connect` | 同上：`http.proxy` 指向了没人监听的端口 |
 | `git clone` 报 `early EOF` | `nsw use default` 会补齐 `http.maxRequests=1` 等传输参数 |
 | 输入 HTTPS 却走了 SSH | 历史遗留的 `insteadOf` 规则把协议改写了，`nsw use default` 会清理 |
+| `git push` 报 `Repository not found` | 镜像通道的 `insteadOf` 也会改写 SSH 地址，push 前先 `nsw use off git`，推完 `nsw use default` 恢复 |
 | 镜像 429 | 镜像限流，隔一会儿再试或换 `mirrors.conf` 里的下一条 |
 | 想彻底还原 | `./uninstall.sh --restore` |
 
