@@ -6,7 +6,7 @@ on:
   pull_request:
 
 jobs:
-  test:
+  macos:
     name: macOS ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -33,3 +33,34 @@ jobs:
 
       - name: 单元与集成测试
         run: bats tests/
+
+  windows:
+    name: Windows ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # v0.2 起支持 Windows。5.1 是系统自带版本，必须保证语法基线能过。
+        os: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装测试依赖
+        shell: pwsh
+        run: |
+          Install-Module Pester -MinimumVersion 5.0 -Force -SkipPublisherCheck -Scope CurrentUser -AllowClobber
+          # git / node / python 在 GitHub Windows runner 上已预装，只确认不重复安装
+          foreach ($c in @('git', 'npm', 'pip')) {
+            if (-not (Get-Command $c -ErrorAction SilentlyContinue)) {
+              Write-Host "::warning::未找到 $c，相关用例可能失败"
+            }
+          }
+
+      # 语法检查同时覆盖 PowerShell 5.1（系统自带）与 7（pwsh）
+      - name: 语法检查
+        shell: pwsh
+        run: ./tests/windows/check-syntax.ps1
+
+      - name: 单元与集成测试
+        shell: pwsh
+        run: ./tests/windows/run-tests.ps1

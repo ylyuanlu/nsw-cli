@@ -21,12 +21,24 @@ nsw__self_dir() {
 NSW_ROOT=$(dirname "$(nsw__self_dir "$0")")
 export NSW_ROOT
 
+# 版本号放在平台检查之前：平台拦截消息需要引用它，
+# 且 version 命令在任何平台都应能给出结果（便于排查）。
+NSW_VERSION='0.2.0'
+
 . "$NSW_ROOT/lib/ui.sh"
 
 NSW_OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 NSW_PLATFORM_FILE="$NSW_ROOT/platform/$NSW_OS.sh"
 if [ ! -f "$NSW_PLATFORM_FILE" ]; then
-  nsw_err "v0.1 仅支持 macOS（当前: ${NSW_OS}）"
+  # Windows 请使用同仓库的 nsw.ps1 / nsw.cmd（PowerShell 实现）。
+  case $NSW_OS in
+    msys*|mingw*|cygwin*)
+      nsw_err "nsw $NSW_VERSION：此 bash 版仅支持 macOS；Windows 请用 nsw.cmd / nsw.ps1"
+      ;;
+    *)
+      nsw_err "nsw $NSW_VERSION：bash 版仅支持 macOS（当前: ${NSW_OS}）"
+      ;;
+  esac
   exit 1
 fi
 
@@ -40,8 +52,6 @@ fi
 . "$NSW_ROOT/lib/adapters/pip.sh"
 . "$NSW_ROOT/lib/bench.sh"
 . "$NSW_ROOT/lib/doctor.sh"
-
-NSW_VERSION='0.1.0'
 
 nsw_usage() {
   cat <<'USAGE'

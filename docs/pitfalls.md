@@ -2,6 +2,11 @@
 
 每一条都对应一次真实可复现的失败，并已固化为 `tests/` 下的回归用例。
 
+> 本文的命令与路径以 **macOS** 为准（`scutil --proxy`、`nc -z`、`~/.config` 等）。
+> Windows 版的等价实现：代理发现用注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`，
+> 端口探测用 `TcpClient`，配置目录用 `%USERPROFILE%\.config\nsw`。
+> Windows 上的排查建议先看 [README 的故障排查表](../README.md#故障排查)。
+
 ---
 
 ## 一、代理机制
