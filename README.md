@@ -39,11 +39,16 @@ cd ~/Workspace/nsw && ./install.sh
 ./install.sh --check
 ```
 
-也支持一键安装（脚本内容同上，建议先审查）：
+不想 clone 的话，可以下载 tarball 后本地执行（安装器需要仓库里的 `config/` 与 `bin/`，所以不能只下载 `install.sh` 单个文件）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ylyuanlu/nsw-cli/main/install.sh | bash
+mkdir -p ~/Workspace/nsw && \
+  curl -fsSL https://codeload.github.com/ylyuanlu/nsw-cli/tar.gz/refs/heads/main \
+    | tar xz --strip-components=1 -C ~/Workspace/nsw && \
+  ~/Workspace/nsw/install.sh
 ```
+
+> 不要用 `curl … install.sh | bash`：管道执行时安装器拿不到同仓库的 `config/nsw.conf` 与 `bin/nsw`，安装无法完成。安装器会明确拒绝这种执行方式。
 
 安装会做四件事：备份将被修改的配置、创建 `~/.config/nsw/config.ini`、把 `nsw` 软链到 `~/.local/bin`、向 shell profile 追加一段加载语句（幂等，可重复执行）。
 
@@ -54,6 +59,16 @@ cd ~/Workspace/nsw
 ./uninstall.sh             # 移除软链与 shell 集成，保留配置和备份
 ./uninstall.sh --restore   # 额外从最近的备份还原 git / npm / pip 配置
 ```
+
+### 平台支持
+
+v0.1 只支持 macOS。安装器与 `nsw` 都会在启动时检查 `uname -s`，非 Darwin 直接退出：
+
+```
+✗ v0.1 仅支持 macOS（当前: MINGW64_NT-10.0-19045）
+```
+
+原因不只是脚本：代理发现依赖 macOS 的 `scutil --proxy`（PAC 解析）与 `sw_vers`，Windows / Linux 上没有对应实现。
 
 ## 用法
 

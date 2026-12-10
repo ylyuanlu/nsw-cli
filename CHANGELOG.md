@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复
+
+- `install.sh` / `uninstall.sh`：管道执行（`curl … | bash`）时不再报 `BASH_SOURCE[0]: unbound variable`（bash 4.4+）或被误判成 source（bash 3.2），改为明确拒绝并提示正确用法；仓库根定位改用 `BASH_SOURCE[0]`，不再依赖调用方当前目录
+- README：移除无法工作的 `curl …/install.sh | bash` 一键安装，改为 tarball 下载后本地执行；补充「v0.1 仅支持 macOS」的平台说明
+
 ## [0.1.0] - 2026-12-10
 
 首个版本，仅支持 macOS。

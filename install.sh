@@ -10,9 +10,25 @@
 #   4 profile 探测失败就打印手动步骤，不猜
 #   5 平台预检：非 macOS 直接退出
 #   6 set -euo pipefail
-#   7 拒绝被 source 执行
+#   7 拒绝被 source 执行；拒绝管道执行（stdin 下拿不到仓库内文件）
 
 set -euo pipefail
+
+# ── 0. 执行方式检测 ─────────────────────────────────────────
+# 三种方式：
+#   1. ./install.sh           正常执行
+#   2. source install.sh      拒绝：会污染调用方 shell
+#   3. curl ... | bash        拒绝：stdin 下只有脚本本身，缺 config/ 与 bin/
+#
+# BASH_SOURCE 在 stdin 场景下是空数组：直接取 [0] 在 bash 4.4+ 会因 set -u 报
+# "unbound variable"，在 bash 3.2 上则会与 $0 不等而被误判成 source。
+# 所以先判长度，再谈其它。
+if [ "${#BASH_SOURCE[@]}" -eq 0 ]; then
+  printf 'nsw: 不支持管道安装（curl ... | bash）\n' >&2
+  printf '     install.sh 需要仓库内的 config/nsw.conf 与 bin/nsw，管道下载只有脚本本身。\n' >&2
+  printf '     请改用 README 的一键安装命令（tarball 下载后本地执行）。\n' >&2
+  exit 1
+fi
 
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   printf 'nsw: 请直接执行 ./install.sh，不要 source 它\n' >&2
@@ -21,7 +37,9 @@ if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   return 1 2>/dev/null || exit 1
 fi
 
-NSW_SRC=$(cd "$(dirname "$0")" && pwd -P)
+# 用 BASH_SOURCE[0] 定位仓库根，与上面的守卫取同一个值：
+# $0 在被 source 时是父 shell 的名字，不是脚本自身路径。
+NSW_SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 NSW_BIN_DIR="$HOME/.local/bin"
 NSW_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/nsw"
 NSW_LINK="$NSW_BIN_DIR/nsw"

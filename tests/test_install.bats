@@ -53,3 +53,32 @@ load helpers
   run grep -c '# >>> nsw >>>' "$HOME/.zshrc"
   [ "$status" -ne 0 ]
 }
+
+@test "install.sh 拒绝管道执行并给出可操作提示" {
+  # 管道执行时 BASH_SOURCE 为空数组，旧版会报 "unbound variable"（bash 4.4+）
+  # 或被误判成 source（bash 3.2）。两种情况都应改为明确提示。
+  run bash -c "cat '$NSW_TEST_ROOT/install.sh' | bash"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"不支持管道安装"* ]]
+  [[ "$output" != *"unbound variable"* ]]
+}
+
+@test "uninstall.sh 拒绝管道执行" {
+  run bash -c "cat '$NSW_TEST_ROOT/uninstall.sh' | bash"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"不支持管道执行"* ]]
+  [[ "$output" != *"unbound variable"* ]]
+}
+
+@test "install.sh 从其它目录调用时仍能定位仓库根" {
+  # 仓库根由 BASH_SOURCE[0] 推导，不受调用方 cwd 影响。
+  # 断言输出里的「源目录」等于仓库的物理路径（pwd -P），而不是调用方 cwd。
+  mkdir -p "$BATS_TEST_TMPDIR/elsewhere"
+  cd "$BATS_TEST_TMPDIR/elsewhere"
+  expected_root=$(cd "$NSW_TEST_ROOT" && pwd -P)
+
+  run bash "$NSW_TEST_ROOT/install.sh" --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"源目录: $expected_root"* ]]
+  [[ "$output" != *"源目录: $BATS_TEST_TMPDIR/elsewhere"* ]]
+}

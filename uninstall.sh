@@ -5,13 +5,22 @@
 
 set -euo pipefail
 
+# 与 install.sh 同一套守卫：
+#   - stdin 执行（curl ... | bash）：BASH_SOURCE 为空数组，取 [0] 会在 bash 4.4+
+#     因 set -u 报 "unbound variable"，在 bash 3.2 上则会被误判成 source。先判长度。
+#   - 被 source：BASH_SOURCE[0] != $0。
+if [ "${#BASH_SOURCE[@]}" -eq 0 ]; then
+  printf 'nsw: 不支持管道执行，请直接运行 ./uninstall.sh\n' >&2
+  exit 1
+fi
+
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   printf 'nsw: 请直接执行 ./uninstall.sh，不要 source 它\n' >&2
   # shellcheck disable=SC2317
   return 1 2>/dev/null || exit 1
 fi
 
-NSW_SRC=$(cd "$(dirname "$0")" && pwd -P)
+NSW_SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 NSW_LINK="$HOME/.local/bin/nsw"
 NSW_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/nsw"
 RESTORE=0
