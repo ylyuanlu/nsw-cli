@@ -66,6 +66,12 @@ jobs:
           command -v bats     || { echo "::error::bats 不可用"; exit 1; }
           shellcheck --version
           bats --version
+          # 用例会真实调用 git / npm / pip3，缺任何一个都会让整批用例失败
+          for c in git npm pip3; do
+            command -v "$c" >/dev/null || { echo "::error::$c 不可用"; exit 1; }
+            echo "$c: $($c --version 2>&1 | head -1)"
+          done
+          echo "bash: $BASH_VERSION"
 
       # 显式列出文件，避免把 tests/*.bats 当成 shell 脚本做检查
       - name: 静态检查
@@ -84,8 +90,17 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          # 先跑单个文件定位问题：bats 若在收集阶段就失败，会整批 0 执行，
+          # 只有拆开跑才能看出是哪个文件出的问题。
+          for f in tests/*.bats; do
+            echo "::group::$(basename "$f")"
+            bats --formatter tap "$f" || true
+            echo "::endgroup::"
+          done
+
           bats --formatter tap tests/ 2>&1 | tee "$RUNNER_TEMP/bats.log" || {
-            grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -40 | while IFS= read -r line; do
+            echo "::error::完整输出已保存，日志开头："
+            head -30 "$RUNNER_TEMP/bats.log" | while IFS= read -r line; do
               echo "::error::$line"
             done
             exit 1
