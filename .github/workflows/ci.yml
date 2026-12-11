@@ -99,6 +99,18 @@ jobs:
           export PATH="/bin:$PATH"
           echo "强制后的 bash: $(command -v bash)"; bash --version | head -1
 
+          # 直接诊断 bats 用的 %q 与 eval 是否自洽：
+          # 收集阶段用 %q 写盘，执行阶段用 eval 读回，两端对转义的解析
+          # 必须一致，否则测试名对不上 → "unknown test name"
+          {
+            echo "bash: $(bash --version | head -1)"
+            echo "path-bash: $(command -v bash)"
+            q=$(printf '%q' "mirror 通道克隆时")
+            echo "quoted: $q"
+            eval "rt=\$q"
+            printf 'roundtrip: %s\n' "$rt"
+          } | while IFS= read -r line; do echo "::notice::$line"; done
+
           # 先跑单个文件定位问题：bats 若在收集阶段就失败，会整批 0 执行，
           # 只有拆开跑才能看出是哪个文件出的问题。
           for f in tests/*.bats; do
