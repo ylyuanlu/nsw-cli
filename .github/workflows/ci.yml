@@ -90,6 +90,15 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          # bats 的收集阶段用 printf %q 生成测试名。bash 3.2 的 %q 会把
+          # 非 ASCII 字节转成八进制（\351\200\232），bash 5 则原样保留字符。
+          # 收集与执行若用了不同 bash，两边算出的名字就对不上 → "unknown test name"。
+          # 强制两端都用同一个 bash。
+          echo "PATH 中的 bash:"; type -a bash || true
+          bash --version | head -1
+          export PATH="/bin:$PATH"
+          echo "强制后的 bash: $(command -v bash)"; bash --version | head -1
+
           # 先跑单个文件定位问题：bats 若在收集阶段就失败，会整批 0 执行，
           # 只有拆开跑才能看出是哪个文件出的问题。
           for f in tests/*.bats; do
