@@ -90,26 +90,23 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          # bats 的收集阶段用 printf %q 生成测试名。bash 3.2 的 %q 会把
-          # 非 ASCII 字节转成八进制（\351\200\232），bash 5 则原样保留字符。
-          # 收集与执行若用了不同 bash，两边算出的名字就对不上 → "unknown test name"。
-          # 强制两端都用同一个 bash。
-          echo "PATH 中的 bash:"; type -a bash || true
+          # bats 的收集阶段（bats-preprocess）用 printf %q 把测试名写进
+          # TESTS_LIST_FILE，执行阶段（bats-exec-file）再 eval 读回。
+          # 两端必须用同一个 bash，否则对 $'...' 转义的解析不一致，
+          # 测试名对不上 → "unknown test name"，整批 0 执行。
+          #
+          # macOS 自带的 /bin/bash 是 3.2，它的 %q 会损坏 UTF-8 中文
+          # （通 E9 80 9A → EF 80 9A）；runner 上 Homebrew 的 bash 5
+          # （/usr/local/bin/bash）不会。两边混用就会算出不同的名字。
+          # 强制 PATH 里只有 /bin/bash，让收集与执行都用 3.2 —— 也是
+          # nsw 真实用户所处的环境（nsw 明确要求 bash 3.2 兼容）。
+          echo "PATH 中所有 bash:"; type -a bash || true
+          export PATH="/bin:/usr/bin:/bin:/usr/sbin:/sbin:$HOME/.local/bin"
+          echo "强制后: $(command -v bash)"
           bash --version | head -1
-          export PATH="/bin:$PATH"
-          echo "强制后的 bash: $(command -v bash)"; bash --version | head -1
-
-          # 直接诊断 bats 用的 %q 与 eval 是否自洽：
-          # 收集阶段用 %q 写盘，执行阶段用 eval 读回，两端对转义的解析
-          # 必须一致，否则测试名对不上 → "unknown test name"
-          {
-            echo "bash: $(bash --version | head -1)"
-            echo "path-bash: $(command -v bash)"
-            q=$(printf '%q' "mirror 通道克隆时")
-            echo "quoted: $q"
-            eval "rt=\$q"
-            printf 'roundtrip: %s\n' "$rt"
-          } | while IFS= read -r line; do echo "::notice::$line"; done
+          bash -c 'printf "%q\n" "mirror 通道克隆时"' | while IFS= read -r line; do
+            echo "::notice::%q 输出: $line"
+          done
 
           # 先跑单个文件定位问题：bats 若在收集阶段就失败，会整批 0 执行，
           # 只有拆开跑才能看出是哪个文件出的问题。
