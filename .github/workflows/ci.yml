@@ -22,26 +22,43 @@ jobs:
       max-parallel: 1
       matrix:
         # macos-14 已于 2026-11-02 退役，该标签不再可用。
-        # 统一用 Intel 标签：arm64 标签（macos-15 / macos-26 / macos-latest）
-        # 在公共仓库受每组织配额限制，排队过久会被 GitHub 直接取消。
-        # 本项目是纯 shell 脚本，与架构无关，Intel 池足够覆盖 macOS 差异。
-        os: [macos-15-intel, macos-26-intel]
+        # 不用 brew：Homebrew 7.0.0（2026-09）起 macOS Intel x86_64 进入 Tier 3，
+        # 不再构建 bottle，Intel runner 上 brew install 必然失败；arm64 标签在
+        # 公共仓库又受每组织配额限制，排队过久会被直接取消。
+        # 改用官方预编译二进制 + git clone，绕开两者。
+        os: [macos-15-intel, macos-26]
     steps:
       - uses: actions/checkout@v4
 
       - name: 安装测试依赖
         env:
-          # 共享 runner 上 brew 的 auto-update 会先拉整个 tap（几百 MB），
-          # 实测把 install 拖到 20 分钟以上仍未结束。跳过它。
-          HOMEBREW_NO_AUTO_UPDATE: 1
-          HOMEBREW_NO_INSTALL_CLEANUP: 1
-          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
-        # brew 偶尔仍会因网络卡死。macOS 没有 timeout 命令，用 perl 的 alarm
-        # 给 8 分钟硬上限；拿不到就继续往下走，下一步检查工具是否存在。
+          SHELLCHECK_VERSION: v0.12.0
+          BATS_VERSION: v1.14.0
         run: |
-          perl -e 'alarm shift; exec @ARGV' 480 \
-            brew install shellcheck bats-core || \
-            echo "::warning::brew install 未成功，将使用镜像中已预装的版本"
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin" "$RUNNER_TEMP/tools"
+
+          # shellcheck：官方提供预编译二进制，按架构选包
+          case "$(uname -m)" in
+            arm64) sc_arch=aarch64 ;;
+            *)     sc_arch=x86_64 ;;
+          esac
+          sc_tar="shellcheck-${SHELLCHECK_VERSION}.darwin.${sc_arch}.tar.xz"
+          curl -fsSL --retry 3 --max-time 180 \
+            "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/${sc_tar}" \
+            -o "$RUNNER_TEMP/tools/$sc_tar"
+          tar -xf "$RUNNER_TEMP/tools/$sc_tar" -C "$RUNNER_TEMP/tools"
+          install "$RUNNER_TEMP/tools/shellcheck-${SHELLCHECK_VERSION}/shellcheck" "$HOME/.local/bin/shellcheck"
+
+          # bats-core：纯 shell 脚本，直接 clone 官方仓库。
+          # 注意不能只把 bin/bats 拷出来 —— 它是 wrapper，靠 readlink -f 推导
+          # 自身路径去找同级的 libexec/bats-core/bats，单独拷贝会失效。
+          git clone --depth 1 --branch "$BATS_VERSION" \
+            https://github.com/bats-core/bats-core.git "$RUNNER_TEMP/bats-core"
+          chmod +x "$RUNNER_TEMP/bats-core/bin/bats"
+
+          echo "$RUNNER_TEMP/bats-core/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: 确认测试工具可用
         run: |
@@ -62,7 +79,17 @@ jobs:
             platform/darwin.sh
 
       - name: 单元与集成测试
-        run: bats tests/
+        # 失败时把完整输出打出来，并拆成注解，方便在没有 admin 权限时
+        # 通过 API 读到具体是哪个用例、期望值与实际值
+        shell: bash
+        run: |
+          set -o pipefail
+          bats --formatter tap tests/ 2>&1 | tee "$RUNNER_TEMP/bats.log" || {
+            grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -40 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }
 
   windows:
     name: Windows ${{ matrix.os }}
