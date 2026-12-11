@@ -14,7 +14,7 @@ jobs:
   macos:
     name: macOS ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       # 公共仓库的 macOS runner 按组织限额分配，并发提交会互相挤占，
@@ -30,7 +30,25 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: 安装测试依赖
-        run: brew install shellcheck bats-core
+        env:
+          # 共享 runner 上 brew 的 auto-update 会先拉整个 tap（几百 MB），
+          # 实测把 install 拖到 20 分钟以上仍未结束。跳过它。
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+        # brew 偶尔仍会因网络卡死。macOS 没有 timeout 命令，用 perl 的 alarm
+        # 给 8 分钟硬上限；拿不到就继续往下走，下一步检查工具是否存在。
+        run: |
+          perl -e 'alarm shift; exec @ARGV' 480 \
+            brew install shellcheck bats-core || \
+            echo "::warning::brew install 未成功，将使用镜像中已预装的版本"
+
+      - name: 确认测试工具可用
+        run: |
+          command -v shellcheck || { echo "::error::shellcheck 不可用"; exit 1; }
+          command -v bats     || { echo "::error::bats 不可用"; exit 1; }
+          shellcheck --version
+          bats --version
 
       # 显式列出文件，避免把 tests/*.bats 当成 shell 脚本做检查
       - name: 静态检查
