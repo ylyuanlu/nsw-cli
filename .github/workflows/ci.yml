@@ -95,18 +95,18 @@ jobs:
           # 两端必须用同一个 bash，否则对 $'...' 转义的解析不一致，
           # 测试名对不上 → "unknown test name"，整批 0 执行。
           #
-          # macOS 自带的 /bin/bash 是 3.2，它的 %q 会损坏 UTF-8 中文
-          # （通 E9 80 9A → EF 80 9A）；runner 上 Homebrew 的 bash 5
-          # （/usr/local/bin/bash）不会。两边混用就会算出不同的名字。
-          # 强制 PATH 里只有 /bin/bash，让收集与执行都用 3.2 —— 也是
-          # nsw 真实用户所处的环境（nsw 明确要求 bash 3.2 兼容）。
-          echo "PATH 中所有 bash:"; type -a bash || true
-          export PATH="/bin:/usr/bin:/bin:/usr/sbin:/sbin:$HOME/.local/bin"
+          # runner 上 Homebrew 的 bash 5 装在 /usr/local/bin，会盖过
+          # /bin/bash（3.2）。但 /usr/local/bin 里还有 npm 等工具，不能整体移除。
+          # 做法：建一个只含 3.2 bash 的目录放到 PATH 最前面，让 env bash
+          # 优先选中它，其余工具仍可用。
+          mkdir -p "$RUNNER_TEMP/bash32"
+          ln -sf /bin/bash "$RUNNER_TEMP/bash32/bash"
+          export PATH="$RUNNER_TEMP/bash32:$PATH"
           echo "强制后: $(command -v bash)"
           bash --version | head -1
-          bash -c 'printf "%q\n" "mirror 通道克隆时"' | while IFS= read -r line; do
-            echo "::notice::%q 输出: $line"
-          done
+          command -v bats
+          command -v npm
+          command -v pip3
 
           # 先跑单个文件定位问题：bats 若在收集阶段就失败，会整批 0 执行，
           # 只有拆开跑才能看出是哪个文件出的问题。
@@ -123,7 +123,6 @@ jobs:
             done
             exit 1
           }
-
   windows:
     name: Windows ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
