@@ -5,15 +5,27 @@ on:
     branches: [main]
   pull_request:
 
+# 同一分支上只保留最新的 run，避免排队中的 macOS job 互相挤占配额
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   macos:
     name: macOS ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
+      # 公共仓库的 macOS runner 按组织限额分配，并发提交会互相挤占，
+      # 排队过久的 job 会被 GitHub 直接取消（annotation: not acquired by Runner）
+      max-parallel: 1
       matrix:
-        # v0.1 仅支持 macOS。两个版本都跑：scutil --proxy 输出与 BSD 工具行为存在细微差异。
-        os: [macos-14, macos-15]
+        # macos-14 已于 2026-11-02 退役，该标签不再可用。
+        # 统一用 Intel 标签：arm64 标签（macos-15 / macos-26 / macos-latest）
+        # 在公共仓库受每组织配额限制，排队过久会被 GitHub 直接取消。
+        # 本项目是纯 shell 脚本，与架构无关，Intel 池足够覆盖 macOS 差异。
+        os: [macos-15-intel, macos-26-intel]
     steps:
       - uses: actions/checkout@v4
 
