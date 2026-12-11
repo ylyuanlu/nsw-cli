@@ -90,35 +90,20 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          # bats 的收集阶段（bats-preprocess）用 printf %q 把测试名写进
-          # TESTS_LIST_FILE，执行阶段（bats-exec-file）再 eval 读回。
-          # 两端必须用同一个 bash，否则对 $'...' 转义的解析不一致，
-          # 测试名对不上 → "unknown test name"，整批 0 执行。
-          #
-          # runner 上 Homebrew 的 bash 5 装在 /usr/local/bin，会盖过
-          # /bin/bash（3.2）。但 /usr/local/bin 里还有 npm 等工具，不能整体移除。
-          # 做法：建一个只含 3.2 bash 的目录放到 PATH 最前面，让 env bash
-          # 优先选中它，其余工具仍可用。
+
+          # 用 macOS 自带的 bash 3.2 跑测试：nsw 明确要求 bash 3.2 兼容
+          # （macOS 系统自带版本），这才是真实用户的环境。
+          # runner 上 Homebrew 的 bash 5 在 /usr/local/bin，会盖过 /bin/bash。
+          # 造一个只含 3.2 bash 的目录放到 PATH 最前，env bash 会优先选中它，
+          # 其余工具（npm / pip3 / bats）仍可用。
           mkdir -p "$RUNNER_TEMP/bash32"
           ln -sf /bin/bash "$RUNNER_TEMP/bash32/bash"
           export PATH="$RUNNER_TEMP/bash32:$PATH"
-          echo "强制后: $(command -v bash)"
-          bash --version | head -1
-          command -v bats
-          command -v npm
-          command -v pip3
-
-          # 先跑单个文件定位问题：bats 若在收集阶段就失败，会整批 0 执行，
-          # 只有拆开跑才能看出是哪个文件出的问题。
-          for f in tests/*.bats; do
-            echo "::group::$(basename "$f")"
-            bats --formatter tap "$f" || true
-            echo "::endgroup::"
-          done
+          echo "bash: $(bash --version | head -1)"
 
           bats --formatter tap tests/ 2>&1 | tee "$RUNNER_TEMP/bats.log" || {
-            echo "::error::完整输出已保存，日志开头："
-            head -30 "$RUNNER_TEMP/bats.log" | while IFS= read -r line; do
+            echo "::error::失败详情："
+            grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -40 | while IFS= read -r line; do
               echo "::error::$line"
             done
             exit 1

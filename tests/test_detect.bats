@@ -3,7 +3,8 @@
 
 load helpers
 
-@test "PAC 模式能从系统代理中发现 host:port（I4）" {
+@test "pac mode discovers host and port from system proxy" {
+  # PAC 模式能从系统代理中发现 host:port（I4）
   proxy_up 51081
   nsw_run status
   [ "$status" -eq 0 ]
@@ -11,14 +12,16 @@ load helpers
   [[ "$output" == *"运行中"* ]]
 }
 
-@test "PAC 存在但端口无监听时判定为未运行（I5 前置）" {
+@test "pac without listening port is detected as not running" {
+  # PAC 存在但端口无监听时判定为未运行（I5 前置）
   proxy_down 51081
   nsw_run status
   [ "$status" -eq 0 ]
   [[ "$output" == *"未运行"* ]]
 }
 
-@test "显式 HTTP 代理模式同样能发现端点" {
+@test "explicit http proxy mode also discovers endpoint" {
+  # 显式 HTTP 代理模式同样能发现端点
   cat > "$BATS_TEST_TMPDIR/http.txt" <<'EOF'
 <dictionary> {
   HTTPEnable : 1

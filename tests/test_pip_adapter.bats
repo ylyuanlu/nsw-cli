@@ -3,7 +3,8 @@
 
 load helpers
 
-@test "pip 切 mirror 后 index-url 改写，切 off 后清除" {
+@test "pip mirror rewrites index-url and off clears it" {
+  # pip 切 mirror 后 index-url 改写，切 off 后清除
   proxy_up 51081
   nsw_run use mirror tuna pip
   [ "$status" -eq 0 ]
@@ -19,7 +20,8 @@ load helpers
   [ "$status" -ne 0 ]
 }
 
-@test "pip 切 proxy 时写入 global.proxy 并移除 index-url" {
+@test "pip proxy writes global.proxy and removes index-url" {
+  # pip 切 proxy 时写入 global.proxy 并移除 index-url
   proxy_up 51081
   nsw_run use proxy pip
   [ "$status" -eq 0 ]

@@ -3,7 +3,8 @@
 
 load helpers
 
-@test "npm 切 mirror 后 registry 改写，切 off 后可还原" {
+@test "npm mirror rewrites registry and off restores it" {
+  # npm 切 mirror 后 registry 改写，切 off 后可还原
   proxy_up 51081
   nsw_run use mirror npmmirror npm
   [ "$status" -eq 0 ]
@@ -18,7 +19,8 @@ load helpers
   [ "${output%/}" = "https://registry.npmjs.org" ]
 }
 
-@test "npm 切 proxy 时同时写入 proxy 与 https-proxy（坑 13）" {
+@test "npm proxy writes both proxy and https-proxy" {
+  # npm 切 proxy 时同时写入 proxy 与 https-proxy（坑 13）
   proxy_up 51081
   nsw_run use proxy npm
   [ "$status" -eq 0 ]

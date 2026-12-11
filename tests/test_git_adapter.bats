@@ -4,7 +4,8 @@
 
 load helpers
 
-@test "同一 base 的两条 insteadOf 都能保留（I3 坑 6）" {
+@test "both insteadOf rules for the same base are kept" {
+  # 同一 base 的两条 insteadOf 都能保留（I3 坑 6）
   proxy_up 51081
   nsw_run use mirror ghproxy.net git
   [ "$status" -eq 0 ]
@@ -16,7 +17,8 @@ load helpers
   [ "${lines[1]}" = "git@github.com:" ]
 }
 
-@test "base 不带任何后缀，URL 不被污染（I2 坑 5）" {
+@test "base without suffix does not pollute the url" {
+  # base 不带任何后缀，URL 不被污染（I2 坑 5）
   proxy_up 51081
   nsw_run use mirror ghproxy.net git
 
@@ -24,7 +26,8 @@ load helpers
   [ "$output" = "https://ghproxy.net/https://github.com/octocat/Hello-World" ]
 }
 
-@test "git@ 与 https:// 两种输入都被改写到同一镜像（I3 坑 6）" {
+@test "git and https inputs both rewrite to the same mirror" {
+  # git@ 与 https:// 两种输入都被改写到同一镜像（I3 坑 6）
   proxy_up 51081
   nsw_run use mirror ghproxy.net git
 
@@ -35,7 +38,8 @@ load helpers
   [ "$output" = "https://ghproxy.net/https://github.com/octocat/Hello-World" ]
 }
 
-@test "切换通道后另一通道的规则完全清除（I1 坑 7）" {
+@test "switching channel fully clears rules of the other channel" {
+  # 切换通道后另一通道的规则完全清除（I1 坑 7）
   proxy_up 51081
   nsw_run use mirror ghproxy.net git
   nsw_run use proxy git
@@ -49,7 +53,8 @@ load helpers
   [ "$output" = "http://127.0.0.1:51081" ]
 }
 
-@test "探测不到代理时绝不设置代理（I5 坑 4）" {
+@test "no proxy is set when the proxy cannot be detected" {
+  # 探测不到代理时绝不设置代理（I5 坑 4）
   proxy_down 51081
   nsw_run use proxy git
   [ "$status" -eq 0 ]
@@ -59,7 +64,8 @@ load helpers
   [ "$status" -ne 0 ]
 }
 
-@test "代理端口变化后能自动重新发现（I4 坑 3）" {
+@test "changed proxy port is rediscovered automatically" {
+  # 代理端口变化后能自动重新发现（I4 坑 3）
   proxy_up 51081
   nsw_run use proxy git
   run git config --global --get http.proxy
@@ -71,7 +77,8 @@ load helpers
   [ "$output" = "http://127.0.0.1:51099" ]
 }
 
-@test "遗留的旧格式 insteadOf 规则能被清理（I6 坑 8）" {
+@test "legacy insteadOf rules are cleaned up" {
+  # 遗留的旧格式 insteadOf 规则能被清理（I6 坑 8）
   # 旧实现留下的两类历史配置：带数字后缀的 base、HTTPS→SSH 改写
   git config --global 'url.https://ghproxy.net/https://github.com/1.insteadOf' 'https://github.com/'
   git config --global 'url.git@github.com:.insteadOf' 'https://github.com/'
@@ -85,7 +92,8 @@ load helpers
   [ -z "$output" ]
 }
 
-@test "代理不可用时 auto 自动降级到镜像（I5 坑 4）" {
+@test "auto falls back to mirror when proxy is unavailable" {
+  # 代理不可用时 auto 自动降级到镜像（I5 坑 4）
   proxy_down 51081
   nsw_run use auto git
   [ "$status" -eq 0 ]
@@ -97,7 +105,8 @@ load helpers
   [ "$status" -eq 0 ]
 }
 
-@test "代理可用时 auto 选择代理而非镜像" {
+@test "auto picks proxy over mirror when proxy is available" {
+  # 代理可用时 auto 选择代理而非镜像
   proxy_up 51081
   nsw_run use auto git
   [ "$status" -eq 0 ]
@@ -109,7 +118,8 @@ load helpers
   [ "$status" -ne 0 ]
 }
 
-@test "proxy 通道补齐传输调优参数（坑 9 / 坑 10）" {
+@test "proxy channel adds transport tuning parameters" {
+  # proxy 通道补齐传输调优参数（坑 9 / 坑 10）
   proxy_up 51081
   nsw_run use proxy git
 

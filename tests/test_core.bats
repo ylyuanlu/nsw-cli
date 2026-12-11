@@ -3,13 +3,15 @@
 
 load helpers
 
-@test "未知通道被拒绝且退出码为 2" {
+@test "unknown channel is rejected with exit code 2" {
+  # 未知通道被拒绝且退出码为 2
   nsw_run use 不存在的通道
   [ "$status" -eq 2 ]
   [[ "$output" == *"未知通道"* ]]
 }
 
-@test "use default 回到出厂策略（git 镜像 / npm 直连 / pip 镜像）" {
+@test "use default resets per-tool factory policy" {
+  # use default 回到出厂策略（git 镜像 / npm 直连 / pip 镜像）
   proxy_up 51081
   nsw_run use proxy
   nsw_run use default
@@ -30,7 +32,8 @@ load helpers
   [ "$output" = "https://pypi.tuna.tsinghua.edu.cn/simple" ]
 }
 
-@test "use off 清空全部工具配置（I1）" {
+@test "use off clears all tool configurations" {
+  # use off 清空全部工具配置（I1）
   proxy_up 51081
   nsw_run use proxy
   nsw_run use off
@@ -49,7 +52,8 @@ load helpers
   [ "$status" -ne 0 ]
 }
 
-@test "status 同时反映意图与实际通道" {
+@test "status reports both intent and effective channel" {
+  # status 同时反映意图与实际通道
   proxy_up 51081
   nsw_run use default
   nsw_run status
@@ -59,7 +63,8 @@ load helpers
   [[ "$output" == *"pip       mirror"* ]]
 }
 
-@test "代理被关掉后 status 不再把 proxy 报成可用（配置与实际脱节）" {
+@test "status stops reporting proxy as available after shutdown" {
+  # 代理被关掉后 status 不再把 proxy 报成可用（配置与实际脱节）
   proxy_up 51081
   nsw_run use auto              # auto 在下发时解析为 proxy，写入 http.proxy
 
@@ -73,7 +78,8 @@ load helpers
   [[ "$output" == *"nsw use default"* ]]
 }
 
-@test "nsw clone 一次性自动选路，不受通道配置影响" {
+@test "nsw clone picks route once regardless of channel config" {
+  # nsw clone 一次性自动选路，不受通道配置影响
   proxy_up 51081
   nsw_run use off git           # 配置成直连也不影响 clone 的选路
 
@@ -84,7 +90,8 @@ load helpers
   [ -d "$BATS_TEST_TMPDIR/dst/.git" ]
 }
 
-@test "代理未运行时 nsw clone 走镜像通道" {
+@test "nsw clone uses mirror channel when proxy is down" {
+  # 代理未运行时 nsw clone 走镜像通道
   proxy_down 51081
 
   git init -q --bare "$BATS_TEST_TMPDIR/src.git"
@@ -93,7 +100,8 @@ load helpers
   [[ "$output" == *"通道: 镜像"* ]]
 }
 
-@test "mirror 通道克隆时显式清空残留代理（避免被已关闭的代理带走）" {
+@test "mirror channel clone clears leftover proxy settings" {
+  # mirror 通道克隆时显式清空残留代理（避免被已关闭的代理带走）
   proxy_up 51081
   nsw_run use proxy            # 写入 http.proxy，随后代理退出，配置残留
   proxy_down 51081             # 代理退出，但 gitconfig 里还留着 http.proxy
@@ -118,7 +126,8 @@ EOF
   [ "$output" -ge 1 ]
 }
 
-@test "bench 在部分通道不可用时返回 0（代理关闭属正常状态）" {
+@test "bench returns 0 when some channels are unavailable" {
+  # bench 在部分通道不可用时返回 0（代理关闭属正常状态）
   proxy_down 51081
   curl_mock "200 0.120000"
 
@@ -127,7 +136,8 @@ EOF
   [[ "$output" == *"3/4 个通道可用"* ]]
 }
 
-@test "bench 在所有通道都不可用时返回 1" {
+@test "bench returns 1 when all channels are unavailable" {
+  # bench 在所有通道都不可用时返回 1
   proxy_down 51081
   curl_mock "000 0.000000"
 
@@ -136,7 +146,8 @@ EOF
   [[ "$output" == *"全部不可用"* ]]
 }
 
-@test "doctor 在 insteadOf 与 http.proxy 并存时报冲突（I1）" {
+@test "doctor reports conflict when insteadOf and http.proxy coexist" {
+  # doctor 在 insteadOf 与 http.proxy 并存时报冲突（I1）
   proxy_up 51081
   nsw_run use mirror ghproxy.net git
   git config --global http.proxy http://127.0.0.1:51081
@@ -146,7 +157,8 @@ EOF
   [[ "$output" == *"insteadOf 规则与 http.proxy"* ]]
 }
 
-@test "doctor 在配置一致时通过" {
+@test "doctor passes when configuration is consistent" {
+  # doctor 在配置一致时通过
   proxy_up 51081
   nsw_run use default
 

@@ -3,7 +3,8 @@
 
 load helpers
 
-@test "install.sh --check 不修改任何文件" {
+@test "install.sh --check does not modify any file" {
+  # install.sh --check 不修改任何文件
   printf '# my zshrc\n' > "$HOME/.zshrc"
   printf '[user]\n\tname = test\n' > "$HOME/.gitconfig"
   before=$(find "$HOME" -type f -exec shasum {} + | sort)
@@ -16,7 +17,8 @@ load helpers
   [[ "$output" == *"[预检]"* ]]
 }
 
-@test "install.sh 幂等：重复执行不重复写 profile" {
+@test "install.sh is idempotent and does not rewrite profile" {
+  # install.sh 幂等：重复执行不重复写 profile
   printf '# my zshrc\n' > "$HOME/.zshrc"
 
   run bash "$NSW_TEST_ROOT/install.sh"
@@ -31,7 +33,8 @@ load helpers
   [ -f "$HOME/.config/nsw/config.ini" ]
 }
 
-@test "install.sh 备份了将被修改的配置" {
+@test "install.sh backs up the config it is about to modify" {
+  # install.sh 备份了将被修改的配置
   printf '[user]\n\tname = test\n' > "$HOME/.gitconfig"
 
   run bash "$NSW_TEST_ROOT/install.sh"
@@ -42,7 +45,8 @@ load helpers
   [[ "$output" == *"gitconfig"* ]]
 }
 
-@test "uninstall.sh 移除软链与 profile 集成块" {
+@test "uninstall.sh removes the symlink and the profile block" {
+  # uninstall.sh 移除软链与 profile 集成块
   printf '# my zshrc\n' > "$HOME/.zshrc"
   bash "$NSW_TEST_ROOT/install.sh" >/dev/null
 
@@ -54,7 +58,8 @@ load helpers
   [ "$status" -ne 0 ]
 }
 
-@test "install.sh 拒绝管道执行并给出可操作提示" {
+@test "install.sh rejects piped execution with actionable hint" {
+  # install.sh 拒绝管道执行并给出可操作提示
   # 管道执行时 BASH_SOURCE 为空数组，旧版会报 "unbound variable"（bash 4.4+）
   # 或被误判成 source（bash 3.2）。两种情况都应改为明确提示。
   run bash -c "cat '$NSW_TEST_ROOT/install.sh' | bash"
@@ -63,14 +68,16 @@ load helpers
   [[ "$output" != *"unbound variable"* ]]
 }
 
-@test "uninstall.sh 拒绝管道执行" {
+@test "uninstall.sh rejects piped execution" {
+  # uninstall.sh 拒绝管道执行
   run bash -c "cat '$NSW_TEST_ROOT/uninstall.sh' | bash"
   [ "$status" -eq 1 ]
   [[ "$output" == *"不支持管道执行"* ]]
   [[ "$output" != *"unbound variable"* ]]
 }
 
-@test "install.sh 从其它目录调用时仍能定位仓库根" {
+@test "install.sh still finds the repo root when called elsewhere" {
+  # install.sh 从其它目录调用时仍能定位仓库根
   # 仓库根由 BASH_SOURCE[0] 推导，不受调用方 cwd 影响。
   # 断言输出里的「源目录」等于仓库的物理路径（pwd -P），而不是调用方 cwd。
   mkdir -p "$BATS_TEST_TMPDIR/elsewhere"
