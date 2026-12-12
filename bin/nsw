@@ -23,7 +23,7 @@ export NSW_ROOT
 
 # 版本号放在平台检查之前：平台拦截消息需要引用它，
 # 且 version 命令在任何平台都应能给出结果（便于排查）。
-NSW_VERSION='0.2.0'
+NSW_VERSION='0.3.0'
 
 . "$NSW_ROOT/lib/ui.sh"
 
@@ -33,10 +33,10 @@ if [ ! -f "$NSW_PLATFORM_FILE" ]; then
   # Windows 请使用同仓库的 nsw.ps1 / nsw.cmd（PowerShell 实现）。
   case $NSW_OS in
     msys*|mingw*|cygwin*)
-      nsw_err "nsw $NSW_VERSION：此 bash 版仅支持 macOS；Windows 请用 nsw.cmd / nsw.ps1"
+      nsw_err "nsw $NSW_VERSION：此 bash 版仅支持 macOS 与 Linux；Windows 请用 nsw.cmd / nsw.ps1"
       ;;
     *)
-      nsw_err "nsw $NSW_VERSION：bash 版仅支持 macOS（当前: ${NSW_OS}）"
+      nsw_err "nsw $NSW_VERSION：bash 版仅支持 macOS 与 Linux（当前: ${NSW_OS}）"
       ;;
   esac
   exit 1

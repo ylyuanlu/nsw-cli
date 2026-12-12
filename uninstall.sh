@@ -52,7 +52,7 @@ fi
 
 # ── 2. 移除 shell 集成块 ───────────────────────────────────
 step '移除 shell 集成'
-for profile in "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.bashrc"; do
+for profile in "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.bashrc" "$HOME/.profile"; do
   [ -f "$profile" ] || continue
   grep -qF '# >>> nsw >>>' "$profile" || continue
   tmp="$profile.nsw.tmp.$$"

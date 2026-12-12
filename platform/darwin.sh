@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # 平台层（macOS）：系统代理发现。
 # 平台差异只允许出现在这一层，核心逻辑不感知具体系统。
+#
+# 三个平台的平台层都在 platform/ 下，各自对应一个系统：
+#   darwin.sh   macOS  scutil --proxy → ProxyAutoConfigEnable / ProxyAutoConfigURLString / HTTPSEnable...
+#   linux.sh    Linux  代理环境变量 → GNOME gsettings → KDE kioslaverc
+#   windows.ps1 Windows 注册表 HKCU\...\Internet Settings → ProxyEnable / ProxyServer / AutoConfigURL
 
 nsw_platform_name() {
   printf 'macOS %s (%s)\n' "$(sw_vers -productVersion 2>/dev/null)" "$(uname -m)"

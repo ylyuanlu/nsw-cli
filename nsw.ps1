@@ -3,7 +3,7 @@
     nsw —— GitHub 加速器 · Windows 版入口
     让 git / npm / pip 走对通道：代理端口自动发现，代理不可用时自动降级到镜像。
 
-    与 macOS 版 bin/nsw 并行存在，行为一致。
+    与 bash 版 bin/nsw（macOS / Linux）并行存在，行为一致。
 #>
 
 # PS 5.1 是 Windows 10/11 唯一保证存在的版本，因此语法基线锁定在 5.1：
@@ -24,8 +24,9 @@ Initialize-NswColor
 
 # shellcheck source=/dev/null
 . (Join-Path $script:NSW_LIB 'config.ps1')
+# 平台层：与 bash 版的 platform/ 对应，三个平台的平台层都在 platform/ 下
 # shellcheck source=/dev/null
-. (Join-Path $script:NSW_LIB 'platform.ps1')
+. (Join-Path $script:NSW_ROOT 'platform/windows.ps1')
 # shellcheck source=/dev/null
 . (Join-Path $script:NSW_LIB 'detect.ps1')
 # shellcheck source=/dev/null
@@ -41,7 +42,7 @@ Initialize-NswColor
 # shellcheck source=/dev/null
 . (Join-Path $script:NSW_LIB 'doctor.ps1')
 
-$script:NSW_VERSION = '0.2.0'
+$script:NSW_VERSION = '0.3.0'
 
 function Write-NswUsage {
     # 走信息流，避免污染 Invoke-NswMain 的返回值（退出码）

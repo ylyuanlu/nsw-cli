@@ -4,7 +4,7 @@
       .\install.ps1           正常安装
       .\install.ps1 --check   只读预检：不修改任何东西，仅报告将要做什么
 
-    与 macOS 版 install.sh 的设计一致（幂等 / 先备份 / 预检不猜）：
+    与 bash 版 install.sh（macOS / Linux）的设计一致（幂等 / 先备份 / 预检不猜）：
       1 幂等，重复执行不重复写 PATH
       2 修改任何用户配置前先备份
       3 PATH 探测失败就打印手动步骤，不猜
@@ -83,7 +83,7 @@ Write-Step '平台检查'
 if ($env:OS -ne 'Windows_NT') {
     Die "Windows 版仅支持 Windows（当前: $($env:OS)）"
 }
-# 报告操作系统版本而非 PowerShell 版本（与 lib/windows/platform.ps1 的 Get-NswPlatformName 一致）
+# 报告操作系统版本而非 PowerShell 版本（与 platform/windows.ps1 的 Get-NswPlatformName 一致）
 Write-Say "Windows $([System.Environment]::OSVersion.Version) (PowerShell $($PSVersionTable.PSVersion))"
 
 # ── 2. 依赖检查 ────────────────────────────────────────────

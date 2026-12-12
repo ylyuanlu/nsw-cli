@@ -20,7 +20,7 @@ if (-not $script:NSWTestRoot) {
 # 载入被测库
 . (Join-Path $script:NSWTestRoot 'lib/windows/ui.ps1')
 . (Join-Path $script:NSWTestRoot 'lib/windows/config.ps1')
-. (Join-Path $script:NSWTestRoot 'lib/windows/platform.ps1')
+. (Join-Path $script:NSWTestRoot 'platform/windows.ps1')
 . (Join-Path $script:NSWTestRoot 'lib/windows/detect.ps1')
 . (Join-Path $script:NSWTestRoot 'lib/windows/core.ps1')
 . (Join-Path $script:NSWTestRoot 'lib/windows/adapters/git.ps1')

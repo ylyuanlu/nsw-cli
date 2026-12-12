@@ -1,9 +1,10 @@
 ﻿# 平台层（Windows）：系统代理发现。
 # 平台差异只允许出现在这一层，核心逻辑不感知具体系统。
 #
-# 与 macOS 版 platform/darwin.sh 的对应关系：
-#   macOS: scutil --proxy → ProxyAutoConfigEnable / ProxyAutoConfigURLString / HTTPSEnable...
-#   Windows: 注册表 HKCU\...\Internet Settings → ProxyEnable / ProxyServer / AutoConfigURL
+# 三个平台的平台层都在 platform/ 下，各自对应一个系统：
+#   darwin.sh   macOS  scutil --proxy → ProxyAutoConfigEnable / ProxyAutoConfigURLString / HTTPSEnable...
+#   linux.sh    Linux  代理环境变量 → GNOME gsettings → KDE kioslaverc
+#   windows.ps1 Windows 注册表 HKCU\...\Internet Settings → ProxyEnable / ProxyServer / AutoConfigURL
 #
 # 归一化输出与 bash 版一致：<mode> <host:port> <pac_url>
 #   mode: none | pac | http | https

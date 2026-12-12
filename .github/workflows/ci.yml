@@ -82,7 +82,7 @@ jobs:
             uninstall.sh \
             lib/*.sh \
             lib/adapters/*.sh \
-            platform/darwin.sh
+            platform/*.sh
 
       - name: 单元与集成测试
         # 失败时把完整输出打出来，并拆成注解，方便在没有 admin 权限时
@@ -100,6 +100,69 @@ jobs:
           ln -sf /bin/bash "$RUNNER_TEMP/bash32/bash"
           export PATH="$RUNNER_TEMP/bash32:$PATH"
           echo "bash: $(bash --version | head -1)"
+
+          bats --formatter tap tests/ 2>&1 | tee "$RUNNER_TEMP/bats.log" || {
+            echo "::error::失败详情："
+            grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -40 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          }
+  linux:
+    name: Linux ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # v0.3 起支持 Linux。22.04 是当前 LTS 基准。
+        os: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装测试依赖
+        env:
+          BATS_VERSION: v1.14.0
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y shellcheck python3-pip
+
+          # bats-core：纯 shell 脚本，直接 clone 官方仓库。
+          # 注意不能只把 bin/bats 拷出来 —— 它是 wrapper，靠 readlink -f 推导
+          # 自身路径去找同级的 libexec/bats-core/bats，单独拷贝会失效。
+          git clone --depth 1 --branch "$BATS_VERSION" \
+            https://github.com/bats-core/bats-core.git "$RUNNER_TEMP/bats-core"
+          chmod +x "$RUNNER_TEMP/bats-core/bin/bats"
+          echo "$RUNNER_TEMP/bats-core/bin" >> "$GITHUB_PATH"
+
+      - name: 确认测试工具可用
+        run: |
+          command -v shellcheck || { echo "::error::shellcheck 不可用"; exit 1; }
+          command -v bats     || { echo "::error::bats 不可用"; exit 1; }
+          shellcheck --version
+          bats --version
+          # 用例会真实调用 git / npm / pip3，缺任何一个都会让整批用例失败
+          for c in git npm pip3 python3; do
+            command -v "$c" >/dev/null || { echo "::error::$c 不可用"; exit 1; }
+            echo "$c: $($c --version 2>&1 | head -1)"
+          done
+          echo "bash: $BASH_VERSION"
+
+      - name: 静态检查
+        run: |
+          shellcheck -x \
+            bin/nsw \
+            install.sh \
+            uninstall.sh \
+            lib/*.sh \
+            lib/adapters/*.sh \
+            platform/*.sh
+
+      - name: 单元与集成测试
+        shell: bash
+        run: |
+          set -o pipefail
 
           bats --formatter tap tests/ 2>&1 | tee "$RUNNER_TEMP/bats.log" || {
             echo "::error::失败详情："

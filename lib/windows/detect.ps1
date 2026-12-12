@@ -50,7 +50,7 @@ function Invoke-NswProbe {
 
     # mock：测试里固定返回，避免依赖真实网络。
     # 正常运行时该变量未设置，StrictMode 下直接读取会抛错，
-    # 所以必须先判断存在性（platform.ps1 对 NSWMockProxyMode 用的是同一套写法）。
+    # 所以必须先判断存在性（platform/windows.ps1 对 NSWMockProxyMode 用的是同一套写法）。
     if ((Test-Path 'variable:script:NSWMockCurlResult') -and $script:NSWMockCurlResult) {
         return $script:NSWMockCurlResult
     }

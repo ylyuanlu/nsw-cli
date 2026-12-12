@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# nsw 安装脚本（macOS）
+# nsw 安装脚本（macOS / Linux）
 #   ./install.sh           正常安装
 #   ./install.sh --check   只读预检：不修改任何东西，仅报告将要做什么
 #
@@ -8,7 +8,7 @@
 #   2 写 profile 用 [ -s ... ] && . ... 形式，文件缺失不报错
 #   3 修改任何用户配置前先备份
 #   4 profile 探测失败就打印手动步骤，不猜
-#   5 平台预检：非 macOS 直接退出
+#   5 平台预检：非 macOS/Linux 直接退出
 #   6 set -euo pipefail
 #   7 拒绝被 source 执行；拒绝管道执行（stdin 下拿不到仓库内文件）
 
@@ -57,13 +57,17 @@ printf '  源目录: %s\n' "$NSW_SRC"
 
 # ── 1. 平台预检 ────────────────────────────────────────────
 step '平台检查'
-[ "$(uname -s)" = 'Darwin' ] || die "v0.1 仅支持 macOS（当前: $(uname -s)）"
-say "macOS $(sw_vers -productVersion) ($(uname -m))"
+NSW_OS=$(uname -s)
+case "$NSW_OS" in
+  Darwin) say "macOS $(sw_vers -productVersion) ($(uname -m))" ;;
+  Linux)  say "Linux $(uname -r) ($(uname -m))" ;;
+  *)      die "仅支持 macOS 与 Linux（当前: $NSW_OS）" ;;
+esac
 
 # ── 2. 依赖检查 ────────────────────────────────────────────
 step '依赖检查'
 missing=''
-for dep in git curl nc; do
+for dep in git curl; do
   if command -v "$dep" >/dev/null 2>&1; then
     say "✓ $dep"
   else
@@ -71,7 +75,17 @@ for dep in git curl nc; do
     missing="$missing $dep"
   fi
 done
-[ -z "$missing" ] || die "缺少依赖:${missing}（macOS 自带的 git/curl/nc 即可，请检查 PATH）"
+# nc：macOS 自带；Linux 上不一定是标配，缺了会退回 bash 内建 /dev/tcp 探测，
+# 不阻断安装——不能让用户为了装工具先装 netcat。
+if command -v nc >/dev/null 2>&1; then
+  say "✓ nc"
+elif [ "$NSW_OS" = "Darwin" ]; then
+  say "✗ nc 缺失"
+  missing="$missing nc"
+else
+  say "· nc 缺失（将用 bash 内建 /dev/tcp 探测端口，不影响使用）"
+fi
+[ -z "$missing" ] || die "缺少依赖:${missing}（git / curl 是必需的，请检查 PATH）"
 
 # ── 3. 备份将被改动的配置 ──────────────────────────────────
 step '备份现有配置'
@@ -131,7 +145,9 @@ fi
 # ── 6. shell 集成（幂等 + 探测失败不猜）────────────────────
 step 'shell 集成'
 PROFILE=''
-for cand in "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.bashrc"; do
+# 候选顺序：交互式 shell 常用的优先。Linux 上 ~/.profile 也常见，
+# 放在最后，避免抢掉用户真正在用的 ~/.bashrc。
+for cand in "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.bashrc" "$HOME/.profile"; do
   if [ -f "$cand" ]; then
     PROFILE=$cand
     break
