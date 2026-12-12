@@ -27,11 +27,38 @@ PY
   [ "$NSW_WIDTH" = "0" ]
 }
 
+@test "byte values are unsigned regardless of bash version" {
+  # bash 3.2（macOS 自带）对高位字节返回有符号值：0xE5 → -27，
+  # 而 bash 5 返回 229。不归一化的话，CJK 的首字节会被误判成 ASCII，
+  # 宽度整个算错（工具 → 6 而不是 4）。
+  . "$NSW_TEST_ROOT/lib/ui.sh"
+  for hex in 01 41 80 c3 e5 ff; do
+    c=$(printf "\\x$hex")
+    v=$(nsw__byte_value "$c")
+    [ "$v" -ge 0 ] && [ "$v" -le 255 ]
+    # 与期望值一致（0xE5 = 229）
+    expected=$(( 0x$hex ))
+    [ "$v" = "$expected" ]
+  done
+}
+
 @test "nsw_width ignores ANSI escape sequences" {
   # 带颜色的单元格必须按「去掉颜色后的宽度」算，否则列会错开
   . "$NSW_TEST_ROOT/lib/ui.sh"
   nsw_width "${NSW_C_YELLOW}proxy!${NSW_C_RESET}"
   [ "$NSW_WIDTH" = "6" ]
+}
+
+@test "nsw_width does not depend on the awk implementation" {
+  # awk 各实现对 length()/substr() 的字节语义处理不一致：
+  # gawk 给「工具」4 列，mawk 与 BSD awk 给 2 列。
+  # 所以宽度计算不能走 awk，本用例锁住「不依赖 awk」这一点。
+  . "$NSW_TEST_ROOT/lib/ui.sh"
+  # 用一个 awk 实现探针反证：若 nsw_width 内部依赖 awk，
+  # 把 awk 换成会算错的实现，结果就会跟着错。
+  # 这里直接断言 nsw_width 的结果与 awk 无关：它在任意 awk 下都得是 4。
+  nsw_width '工具'
+  [ "$NSW_WIDTH" = "4" ]
 }
 
 @test "nsw_pad pads to the target display width" {

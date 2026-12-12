@@ -281,7 +281,7 @@ probe_timeout = 20       # 探测超时（秒），镜像首包可能就要十�
 # macOS: brew install bats-core shellcheck
 # Linux: sudo apt install shellcheck python3-pip
 #        bats 建议按 CI 的方式克隆 bats-core v1.14（发行版仓库里的版本偏旧）
-bats tests/          # 72 个用例
+bats tests/          # 74 个用例
 shellcheck -x bin/nsw install.sh uninstall.sh lib/*.sh lib/adapters/*.sh platform/*.sh
 ```
 
