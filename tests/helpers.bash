@@ -6,15 +6,30 @@
 #   Darwin → scutil --proxy
 #   Linux  → 环境变量 / gsettings / kioslaverc
 # 用例通过 proxy_up / proxy_down 声明"代理在不在"，不直接关心平台细节。
+#
+# 配置目录：XDG_CONFIG_HOME 固定指向测试 HOME 下的 .config，
+# 让断言路径 $HOME/.config/nsw 与 nsw 的实际写入位置一致（详见 setup 里的说明）。
 
 setup() {
   export NSW_TEST_ROOT="$BATS_TEST_DIRNAME/.."
   export NSW_REAL_HOME="$HOME"
+  # 记下原值，teardown 时还原：XDG_CONFIG_HOME 可能是 runner 预设的
+  export NSW_REAL_XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-}"
 
   export HOME="$BATS_TEST_TMPDIR/home"
   mkdir -p "$HOME"
   export GIT_CONFIG_GLOBAL="$HOME/.gitconfig"
   export GIT_CONFIG_SYSTEM=/dev/null
+
+  # XDG 配置目录必须指向测试 HOME 下的 .config。
+  #
+  # 原因：nsw 遵循 XDG 规范，配置写到 ${XDG_CONFIG_HOME:-$HOME/.config}/nsw。
+  # GitHub Actions 的 Ubuntu runner 预设了 XDG_CONFIG_HOME（指向 runner 自己的
+  # 目录），不覆盖它的话，用例断言的 $HOME/.config/nsw 与安装器的实际写入
+  # 位置不是同一个目录——用例会因"文件不存在"而失败，且与被测代码无关。
+  # Windows 侧夹具做的是同一件事（见 tests/windows/helpers.ps1）。
+  export XDG_CONFIG_HOME="$HOME/.config"
+  mkdir -p "$XDG_CONFIG_HOME"
 
   export MOCKBIN="$BATS_TEST_TMPDIR/mockbin"
   mkdir -p "$MOCKBIN"
@@ -93,6 +108,11 @@ MOCK
 
 teardown() {
   export HOME="$NSW_REAL_HOME"
+  if [ -n "$NSW_REAL_XDG_CONFIG_HOME" ]; then
+    export XDG_CONFIG_HOME="$NSW_REAL_XDG_CONFIG_HOME"
+  else
+    unset XDG_CONFIG_HOME
+  fi
 }
 
 # 当前测试跑在哪个平台（Darwin / Linux）

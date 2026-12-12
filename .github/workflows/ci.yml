@@ -148,6 +148,11 @@ jobs:
             echo "$c: $($c --version 2>&1 | head -1)"
           done
           echo "bash: $BASH_VERSION"
+          # 打印与配置目录相关的环境变量：nsw 遵循 XDG 规范，
+          # runner 若预设了 XDG_CONFIG_HOME，用例里的 $HOME/.config 就不再是
+          # 实际写入位置。测试夹具会覆盖它，这里只留痕便于排查。
+          echo "HOME=$HOME"
+          echo "XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-<未设置>}"
 
       - name: 静态检查
         run: |
