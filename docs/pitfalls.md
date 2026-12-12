@@ -5,6 +5,8 @@
 > 本文的命令与路径以 **macOS** 为准（`scutil --proxy`、`nc -z`、`~/.config` 等）。
 > Windows 版的等价实现：代理发现用注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`，
 > 端口探测用 `TcpClient`，配置目录用 `%USERPROFILE%\.config\nsw`。
+> Linux 版的等价实现：代理发现依次用代理环境变量、GNOME `gsettings`、KDE `kioslaverc`；
+> 端口探测优先 `nc`，没有则用 bash 内建 `/dev/tcp`；配置目录同为 `~/.config/nsw`。
 > Windows 上的排查建议先看 [README 的故障排查表](../README.md#故障排查)。
 
 ---

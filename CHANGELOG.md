@@ -2,6 +2,35 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [未发布]
+
+> 发布时把标题改成 `## [0.3.0] - YYYY-MM-DD`，并在文末补上对应的 release 链接。
+
+### 新增
+
+- **Linux 支持（v0.3）**：bash 版新增 `platform/linux.sh`，与 macOS 版共用核心层与适配器
+  - 代理发现按可靠性依次收集三个来源：代理环境变量 → GNOME `gsettings` → KDE `kioslaverc`
+  - 多个候选端点并存时**优先采用端口正在监听的那个**：残留的失效环境变量不会盖掉活着的系统代理
+  - 全部候选都不通时仍报出端点，让 `status` 标注 `proxy!` 而不是谎称「未开启」
+  - `install.sh` 平台闸门放开到 macOS + Linux；`install.sh` / `uninstall.sh` 的 shell 配置候选增加 `~/.profile`
+  - `nc` 在 Linux 上降为可选依赖（缺失时安装器只提示，不阻断）
+  - 新增 `tests/test_linux_platform.bats`（8 个 Linux 专有用例），bats 用例总数 36 → 44
+  - CI 新增 `linux` 档（ubuntu-22.04 / ubuntu-24.04），跑 shellcheck + bats
+
+### 变更
+
+- **平台层归位到 `platform/`**：`lib/windows/platform.ps1` → `platform/windows.ps1`。三个平台的平台层现在都在同一个目录下（`darwin.sh` / `linux.sh` / `windows.ps1`），一眼能看全「哪些差异是平台造成的」。bash 版核心层跨 macOS / Linux 共用，PowerShell 版核心层整层重写不共用——这个结构差异保持不变
+- 端口探测不再强依赖 `nc`：缺 `nc` / `ncat` 时改用 bash 内建的 `/dev/tcp`（Linux 最小安装常常没有 netcat）。macOS 上 `nc` 存在时行为不变
+- `nsw_hostport_from_url` 放宽为接受主机名（`proxy.local:7890` 这类写法在 Linux 上很常见）
+- README：平台表补 Linux、补充多来源择优与已知限制、安装段改为「macOS / Linux」、徽章与目录结构同步；新增「两套实现的关系」与「为什么 Windows 需要 `.cmd` 包装」的说明
+- 文档三平台同步：`SECURITY.md` 的支持范围与读写 / 联网行为、Issue 模板的环境采集命令都覆盖 macOS / Linux / Windows
+- `install.sh` 依赖缺失提示不再写死「macOS 自带的 git/curl/nc」（Linux 上只需 git / curl）
+
+### 已知限制
+
+- Linux 版不执行 PAC 的 `FindProxyForURL`（与 Windows 版同理）
+- Linux 版跳过 SOCKS 端点：`nsw` 写进各工具配置的是 HTTP 代理，写 SOCKS 会连不通
+
 ## [0.2.0] - 2026-12-11
 
 ### 新增
@@ -53,5 +82,6 @@
 - **常驻配置只放确定性可用的通道**：代理是本地进程，退出后写死的 `http.proxy` 会让 git 直接报错而不会回退，因此默认走镜像；`nsw use proxy` 与 `nsw clone` 才启用代理（`auto` 亦为下发时一次性解析，不做运行时守护）
 - 清理 `url.*.insteadOf` 时会移除**全部**同类规则，包括与 GitHub 无关的改写
 
-[Unreleased]: https://github.com/ylyuanlu/nsw-cli/compare/v0.1.0...HEAD
+[未发布]: https://github.com/ylyuanlu/nsw-cli/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/ylyuanlu/nsw-cli/releases/tag/v0.2.0
 [0.1.0]: https://github.com/ylyuanlu/nsw-cli/releases/tag/v0.1.0

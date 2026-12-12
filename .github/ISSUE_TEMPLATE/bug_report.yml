@@ -13,7 +13,7 @@ body:
     attributes:
       label: nsw 版本
       description: 执行 `nsw version` 的输出
-      placeholder: 0.1.0
+      placeholder: 0.3.0
     validations:
       required: true
 
@@ -21,8 +21,11 @@ body:
     id: env
     attributes:
       label: 系统环境
-      description: 执行 `sw_vers -productVersion` 与 `uname -m`
-      placeholder: macOS 13.7.8 / x86_64
+      description: |
+        macOS: `sw_vers -productVersion` 与 `uname -m`
+        Linux: `cat /etc/os-release | head -3` 与 `uname -m`
+        Windows: `[System.Environment]::OSVersion.Version` 与 `$PSVersionTable.PSVersion`
+      placeholder: macOS 13.7.8 / x86_64 · Ubuntu 24.04 / x86_64 · Windows 11 / 5.1
     validations:
       required: true
 

@@ -2,7 +2,7 @@
 
 > 让 `git` / `npm` / `pip` 走对通道：常驻配置只放确定性可用的镜像，代理作为加速项按需启用——代理关掉、端口变了，都不会让命令直接失败。
 
-[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#安装)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](#安装)
 [![Shell](https://img.shields.io/badge/shell-bash%203.2%2B%20%7C%20PowerShell%205.1%2B-blue.svg)](#安装)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -16,6 +16,8 @@ macOS 的系统代理以 PAC 形式下发，而 PAC 依赖代理客户端自己�
 
 Windows 上的成因类似但机制不同：系统代理由注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 下发，PAC 同样依赖代理客户端的 fake-ip 劫持，命令行工具不读这套设置。
 
+Linux 上没有 PAC 这一层，但问题一样存在：桌面环境的系统代理（GNOME 的 `gsettings`、KDE 的 `kioslaverc`）与 shell 里的 `http_proxy` 环境变量，命令行工具要么不读、要么读的是另一份。浏览器能走、终端不能走，是同一个病因的不同表现。
+
 `nsw` 补的就是这一层。但这里有个容易踩空的地方：**git 没有条件配置**，`http.proxy` 一旦写进 `~/.gitconfig` 就是一个静态值，代理进程退出后 git 不会自动换路，只会报 `Failed to connect`。所以 `nsw` 的默认策略是：**常驻配置只写确定性可用的通道（镜像），代理仅作为加速项按需启用**。
 
 ## 特性
@@ -24,14 +26,14 @@ Windows 上的成因类似但机制不同：系统代理由注册表 `HKCU\Softw
 - **按工具差异化**：`git` 常驻镜像、`npm` 直连、`pip` 走镜像 —— 三者结论不同，实测支撑见下文
 - **配置里不放易失的东西**：镜像在互联网上，和你的网络同生共死；本地代理进程会随时消失，所以只在 `nsw use proxy` / `nsw clone` 时启用
 - **配置可诊断**：`doctor` 检查残留规则与失效代理，`test` 用真实请求验证是否生效
-- **不引入运行时**：纯脚本，不用守护进程、不包装 `git`，只用系统自带的 `git` / `curl` / `nc`
-- **双平台**：macOS 走 bash，Windows 走 PowerShell（5.1+），两套行为一致
+- **不引入运行时**：纯脚本，不用守护进程、不包装 `git`，只用系统自带的 `git` / `curl`（`nc` 缺失时退回 bash 内建探测）
+- **三平台**：macOS / Linux 走 bash，Windows 走 PowerShell（5.1+），行为一致
 
 ## 安装
 
-### macOS
+### macOS / Linux
 
-要求 macOS（v0.1 仅支持），以及系统自带的 `git` / `curl` / `nc`。
+要求 macOS 或 Linux，以及 `git` / `curl`。`nc` 只在 macOS 上是必需的（系统自带）；Linux 上没有也会自动改用 bash 内建的 `/dev/tcp` 探测端口。
 
 ```bash
 git clone https://github.com/ylyuanlu/nsw-cli ~/Workspace/nsw
@@ -57,7 +59,9 @@ mkdir -p ~/Workspace/nsw && \
 
 安装会做四件事：备份将被修改的配置、创建 `~/.config/nsw/config.ini`、把 `nsw` 软链到 `~/.local/bin`、向 shell profile 追加一段加载语句（幂等，可重复执行）。
 
-### macOS 卸载
+> Linux 上探测到的 shell 配置文件按 `~/.zshrc` → `~/.bash_profile` → `~/.bashrc` → `~/.profile` 顺序取第一个存在的。都没有时安装器会打印手动步骤，不猜。
+
+### macOS / Linux 卸载
 
 ```bash
 cd ~/Workspace/nsw
@@ -101,16 +105,22 @@ cd $env:USERPROFILE\Workspace\nsw
 |---|---|---|
 | macOS | v0.1 起支持 | `scutil --proxy`（PAC 解析） |
 | Windows | v0.2 起支持 | 注册表 `ProxyEnable` / `ProxyServer` / `AutoConfigURL` |
-| Linux | 不支持 | 暂无对应实现 |
+| Linux | v0.3 起支持 | 环境变量 → GNOME `gsettings` → KDE `kioslaverc` |
 
-平台差异只出现在 `platform/`（macOS）与 `lib/windows/platform.ps1`（Windows）两层，核心逻辑不感知具体系统。
+平台差异只允许出现在 `platform/` 下的三个文件里（`darwin.sh` / `linux.sh` / `windows.ps1`），核心逻辑不感知具体系统。
 
-Windows 上代理发现的已知限制：目前解析注册表里的显式代理地址（`ProxyServer`，含 `http=` / `https=` 多协议格式）。PAC 模式下 `AutoConfigURL` 的 URL 能取到，但要真正执行 PAC 的 `FindProxyForURL` 才能确定分流结果，Windows 版暂未实现 —— 用 PAC 的客户端（Clash Verge、dev-sidecar 等）需要手动指定镜像，或改用 `nsw use proxy` 配合系统代理。
+Linux 上没有 macOS 那样唯一的「系统代理」入口——同一台机器上可能同时存在多个来源（shell 里 export 的环境变量、桌面环境的系统代理开关、KDE 配置）。`nsw` 会依次收集这些候选端点，**优先采用端口正在监听的那个**：残留的失效环境变量不会盖掉一个活着的系统代理。全部候选都不通时，仍会报出端点，好让 `status` 标注 `proxy!` 而不是谎称「未开启」。
+
+各平台的已知限制：
+
+- **PAC 不做 `FindProxyForURL` 解析**（Windows / Linux）——能读到 PAC 地址但不能确定分流结果。用 PAC 的客户端（Clash Verge、dev-sidecar 等）需手动指定镜像，或改用 `nsw use proxy` 配合系统代理。
+- **SOCKS 端点不参与**（Linux）——`nsw` 写进各工具配置的是 HTTP 代理，写 SOCKS 会连不通，因此 `socks5://` 开头的环境变量会被跳过。
+- **端口探测不依赖 `nc`**（Linux）——最小安装常常没有 netcat，此时自动改用 bash 内建的 `/dev/tcp` 探测，功能不受影响。
 
 
 ## 用法
 
-命令在 macOS 与 Windows 上完全一致（macOS 用 `nsw`，Windows 用 `nsw` / `nsw.cmd`）。
+命令在 macOS、Linux 与 Windows 上完全一致（macOS / Linux 用 `nsw`，Windows 用 `nsw` / `nsw.cmd`）。
 
 ```bash
 nsw status                  # 系统代理状态 + 各工具当前通道
@@ -195,7 +205,9 @@ probe_timeout = 20       # 探测超时（秒），镜像首包可能就要十�
 | 输入 HTTPS 却走了 SSH | 历史遗留的 `insteadOf` 规则把协议改写了，`nsw use default` 会清理 |
 | `git push` 报 `Repository not found` | 镜像通道的 `insteadOf` 也会改写 SSH 地址，push 前先 `nsw use off git`，推完 `nsw use default` 恢复 |
 | 镜像 429 | 镜像限流，隔一会儿再试或换 `mirrors.conf` 里的下一条 |
-| 想彻底还原 | `./uninstall.sh --restore`（macOS）/ `.\uninstall.ps1 --restore`（Windows） |
+| Linux 上 `status` 显示「系统代理 未开启」 | 代理客户端没开系统代理，或它只设了环境变量 —— `env | grep -i proxy` 确认；代理客户端开了但这里看不到，说明它既没写 `gsettings` 也没设环境变量 |
+| Linux 上代理端口对但探测不到 | 该端口只监听 IPv6 / 非回环地址时探测不到；`nsw status` 的「代理状态」一栏会显示实际用的端点 |
+| 想彻底还原 | `./uninstall.sh --restore`（macOS / Linux）/ `.\uninstall.ps1 --restore`（Windows） |
 | Windows 上报「未知命令」 | 确认用的是完整命令名（`nsw status`）；若 `nsw.cmd` 是从别处手工拷贝的，重新执行 `.\install.ps1` 让它写入正确的 `NSW_ROOT` |
 | Windows 上 `nsw` 不生效 | 安装后需**重开终端**让新 PATH 生效；或直接用 `%LOCALAPPDATA%\nsw\bin\nsw.cmd` |
 
@@ -203,11 +215,13 @@ probe_timeout = 20       # 探测超时（秒），镜像首包可能就要十�
 
 ## 开发
 
-### macOS
+### macOS / Linux
 
 ```bash
-# 依赖：brew install bats-core shellcheck
-bats tests/          # 36 个用例
+# macOS: brew install bats-core shellcheck
+# Linux: sudo apt install shellcheck python3-pip
+#        bats 建议按 CI 的方式克隆 bats-core v1.14（发行版仓库里的版本偏旧）
+bats tests/          # 44 个用例
 shellcheck -x bin/nsw install.sh uninstall.sh lib/*.sh lib/adapters/*.sh platform/*.sh
 ```
 
@@ -226,30 +240,38 @@ pwsh -NoProfile -File tests/windows/check-syntax.ps1    # PS 5.1 / 7 双版本�
 ### 目录结构
 
 ```
-bin/nsw                 macOS 入口：参数解析、子命令分发
-lib/core.sh             通道状态机、切换不变量
-lib/config.sh           配置与镜像清单解析
-lib/detect.sh           代理发现、端口与 HTTP 探测
-lib/bench.sh            候选通道可用性检测
-lib/doctor.sh           配置冲突与残留检查
-lib/adapters/*.sh       各工具的 apply / clean / detect / verify
-platform/darwin.sh      macOS 平台差异
-config/                 出厂配置模板与镜像清单（两平台共用）
-tests/                  bats 用例
+platform/                 平台层：三个平台各一个文件，只放系统代理发现
+  darwin.sh               macOS    scutil --proxy
+  linux.sh                Linux    环境变量 → GNOME gsettings → KDE kioslaverc
+  windows.ps1             Windows  注册表 Internet Settings
 
-nsw.ps1                 Windows 入口
-nsw.cmd                 Windows 命令包装（避免符号链接的权限问题）
-install.ps1             Windows 安装器
-uninstall.ps1           Windows 卸载器
-lib/windows/            Windows 核心层（config / detect / core / bench / doctor / ui）
-lib/windows/adapters/   Windows 各工具适配器
-tests/windows/          Pester 用例
+bin/nsw                   bash 入口（macOS / Linux）：参数解析、子命令分发
+lib/core.sh               通道状态机、切换不变量
+lib/config.sh             配置与镜像清单解析
+lib/detect.sh             代理发现、端口与 HTTP 探测
+lib/bench.sh              候选通道可用性检测
+lib/doctor.sh             配置冲突与残留检查
+lib/adapters/*.sh         各工具的 apply / clean / detect / verify
+config/                   出厂配置模板与镜像清单（三平台共用）
+tests/                    bats 用例
+
+nsw.ps1                   Windows 入口
+nsw.cmd                   Windows 命令包装（见下）
+install.ps1               Windows 安装器
+uninstall.ps1             Windows 卸载器
+lib/windows/              Windows 核心层（config / detect / core / bench / doctor / ui）
+lib/windows/adapters/     Windows 各工具适配器
+tests/windows/            Pester 用例
 ```
 
-设计约束：三个适配器共享同一套契约，平台差异只允许出现在 `platform/`（macOS）与 `lib/windows/platform.ps1`（Windows）。新增工具只需实现 `apply_proxy` / `apply_mirror` / `clean` / `detect` 四个函数。
+**两套实现的关系**：bash 版（macOS / Linux）**共用同一份核心层**，只有系统代理发现随平台不同，所以平台差异抽到 `platform/` 下；PowerShell 版（Windows）核心层整层重写，不与 bash 共用，但平台层的角色完全对等——`platform/windows.ps1` 就是 Windows 的平台层。
+
+设计约束：三个适配器共享同一套契约，平台差异只允许出现在 `platform/` 下的三个文件里。新增工具只需实现 `apply_proxy` / `apply_mirror` / `clean` / `detect` 四个函数。
+
+**为什么 Windows 需要 `.cmd` 包装**：Windows 的 `PATHEXT` 里没有 `.PS1`，所以 cmd 找不到 `.ps1` 文件——`.cmd` 在列表里，它才是"能被 PATH 找到的那个入口"。`nsw.cmd` 只有几行，负责把参数转交给 `nsw.ps1`；仓库里它是模板，`install.ps1` 安装时复制到 `%LOCALAPPDATA%\nsw\bin\` 并把 `NSW_ROOT` 写死成实际安装目录。`.cmd` 必须保持**纯 ASCII**——cmd.exe 按 ANSI 解析，非 ASCII 注释会导致脚本崩溃。
 
 
-提交前请确认上面两条命令都通过（CI 会重复检查一遍）。变更记录见 [CHANGELOG.md](CHANGELOG.md)；安全相关问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要开公开 issue。
+提交前请确认上面各平台的检查都通过（CI 会在 macOS / Linux / Windows 各跑一遍）。变更记录见 [CHANGELOG.md](CHANGELOG.md)；安全相关问题请按 [SECURITY.md](SECURITY.md) 私下报告，不要开公开 issue。
 
 ## License
 

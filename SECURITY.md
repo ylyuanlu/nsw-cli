@@ -4,6 +4,8 @@
 
 | 版本 | 支持 |
 |---|---|
+| 0.3.x | ✅ |
+| 0.2.x | ✅ |
 | 0.1.x | ✅ |
 
 ## 报告问题
@@ -16,9 +18,9 @@
 
 | 行为 | 范围 |
 |---|---|
-| 读取 | `scutil --proxy`、`git config`、`npm config`、`pip config`、`~/.config/nsw/` |
-| 写入 | `~/.gitconfig`、`~/.npmrc`、pip 用户配置、`~/.config/nsw/`、shell profile 中的标记块 |
-| 网络 | 仅探测本地代理端口（`nc`），以及向 GitHub / 镜像地址发起只读 HTTP 请求（响应体丢弃），不上传任何本地数据 |
+| 读取 | 系统代理设置（macOS `scutil --proxy`、Linux 代理环境变量 / `gsettings` / `kioslaverc`、Windows 注册表 Internet Settings）、`git config`、`npm config`、`pip config`、`~/.config/nsw/` |
+| 写入 | `~/.gitconfig`、`~/.npmrc`、pip 用户配置、`~/.config/nsw/`、shell profile 中的标记块、Windows 用户级 PATH |
+| 网络 | 仅探测本地代理端口（`nc`，缺失时用 bash 内建 `/dev/tcp`），以及向 GitHub / 镜像地址发起只读 HTTP 请求（响应体丢弃），不上传任何本地数据 |
 | 权限 | 不需要 `sudo`，不修改系统级配置、`/etc`、DNS、`hosts` |
 
 任何超出上表范围的写入或联网行为都视为缺陷，请报告。
