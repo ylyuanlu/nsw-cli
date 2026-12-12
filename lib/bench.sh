@@ -4,8 +4,12 @@
 
 NSW_PROBE_PATH='octocat/Hello-World.git/info/refs?service=git-upload-pack'
 
-# 标签全部使用 ASCII，保证 printf 按字符宽度对齐（中文标签在 bash/awk 里算不准）
-nsw__bench_row() { printf '  %-24s %s\n' "$1" "$2"; }
+# 通道名最长 24 列（"mirror gh-proxy.com" = 19），用显示宽度对齐
+NSW_BENCH_LABEL_WIDTH=22
+
+nsw__bench_row() {
+  printf '    %s %s\n' "$(nsw_pad "$1" "$NSW_BENCH_LABEL_WIDTH")" "$2"
+}
 
 nsw__bench_verdict() {  # <code> <time>
   local code=$1 time=$2
@@ -20,8 +24,8 @@ nsw__bench_verdict() {  # <code> <time>
 nsw_cmd_bench() {
   local hp name base res code time usable=0 total=0
 
-  nsw_head "候选通道"
-  nsw__bench_row "通道" "探测结果"
+  nsw_banner "nsw $NSW_VERSION" "候选通道"
+  nsw_thead "通道" "探测结果" "" "$NSW_BENCH_LABEL_WIDTH" 0
   nsw_rule
 
   total=$((total + 1))
@@ -31,7 +35,7 @@ nsw_cmd_bench() {
     nsw__bench_row "proxy $hp" "$(nsw__bench_verdict "$code" "$time")"
     [ "$code" = "200" ] && usable=$((usable + 1))
   else
-    nsw__bench_row "proxy" "$(printf '%s✗ 未运行%s' "$NSW_C_YELLOW" "$NSW_C_RESET")"
+    nsw__bench_row "proxy" "$NSW_C_YELLOW✗ 未运行$NSW_C_RESET"
   fi
 
   while IFS='|' read -r name base _; do

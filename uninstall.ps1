@@ -21,27 +21,30 @@ $script:NSW_CONFIG_DIR = if ($env:XDG_CONFIG_HOME) { Join-Path $env:XDG_CONFIG_H
 $script:RESTORE = $false
 if ($args.Count -gt 0 -and $args[0] -eq '--restore') { $script:RESTORE = $true }
 
-function Write-Step { Write-Host "`n▸ $($args[0])" }
-function Write-Say  { Write-Host "    $($args[0])" }
+# 输出层与 nsw 命令共用一套视觉规范（颜色 / 缩进 / 对齐）
+. (Join-Path $PSScriptRoot 'lib\windows\ui.ps1')
+Initialize-NswColor
 
-Write-Host "`nnsw 卸载器"
+function Write-Say { Write-NswInfo $args[0] }
+
+Write-NswBanner -Title 'nsw 卸载器' -Subtitle '移除命令入口与 PATH'
 
 # ── 1. 移除命令入口 ────────────────────────────────────────
-Write-Step '移除命令'
+Write-NswHead '命令'
 if (Test-Path -LiteralPath $script:NSW_CMD) {
     $content = Get-Content -LiteralPath $script:NSW_CMD -Raw
     if ($content -match [regex]::Escape($script:NSW_ROOT)) {
         Remove-Item -LiteralPath $script:NSW_CMD -Force
-        Write-Say "✓ 已删除 $script:NSW_CMD"
+        Write-NswOk "已删除 $script:NSW_CMD"
     } else {
-        Write-Say "跳过：$script:NSW_CMD 不指向本仓库"
+        Write-NswNote "跳过 $script:NSW_CMD 不指向本仓库"
     }
 } else {
-    Write-Say '命令入口不存在，跳过'
+    Write-NswNote '命令入口不存在，跳过'
 }
 
 # ── 2. 从用户 PATH 移除 ────────────────────────────────────
-Write-Step '移除 PATH'
+Write-NswHead 'PATH'
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 if ($userPath) {
     # 用 -replace 去掉尾部反斜杠后比较：TrimEnd('\') 在 PS 5.1 的解析器里
@@ -51,27 +54,27 @@ if ($userPath) {
     $kept = @($parts | Where-Object { $_ -and (($_ -replace '\\+$', '') -ne $binDir) })
     if ($kept.Count -lt $parts.Count) {
         [Environment]::SetEnvironmentVariable('Path', ($kept -join ';'), 'User')
-        Write-Say "✓ 已从用户 PATH 移除: $($script:NSW_BIN_DIR)"
+        Write-NswOk "已从用户 PATH 移除 $($script:NSW_BIN_DIR)"
     } else {
-        Write-Say '用户 PATH 中没有本工具目录，跳过'
+        Write-NswNote '用户 PATH 中没有本工具目录，跳过'
     }
 } else {
-    Write-Say '用户 PATH 为空，跳过'
+    Write-NswNote '用户 PATH 为空，跳过'
 }
 
 # ── 3. 还原备份（可选）─────────────────────────────────────
-Write-Step '还原备份'
+Write-NswHead '还原备份'
 if (-not $script:RESTORE) {
-    Write-Say '未指定 --restore，保留现有工具配置'
+    Write-NswNote '未指定 --restore，保留现有工具配置'
 } else {
     $backupRoot = Join-Path $script:NSW_CONFIG_DIR 'backup'
     if (-not (Test-Path -LiteralPath $backupRoot)) {
-        Write-Say '没有找到备份，跳过'
+        Write-NswNote '没有找到备份，跳过'
     } else {
         $latest = Get-ChildItem -LiteralPath $backupRoot -Directory |
             Sort-Object Name | Select-Object -Last 1
         if (-not $latest) {
-            Write-Say '备份目录为空，跳过'
+            Write-NswNote '备份目录为空，跳过'
         } else {
             # 优先读 manifest（install.ps1 写入的「备份文件名 → 原始路径」）。
             # 靠文件名反推不可靠：pip 有多个候选位置，APPDATA 路径还可能被截断。
@@ -103,7 +106,7 @@ if (-not $script:RESTORE) {
                 }
 
                 if (-not $dest) {
-                    Write-Say "跳过无法定位的备份: $($f.Name)"
+                    Write-NswNote "跳过无法定位的备份 $($f.Name)"
                     continue
                 }
                 $destDir = Split-Path -Parent $dest
@@ -111,16 +114,17 @@ if (-not $script:RESTORE) {
                     New-Item -ItemType Directory -Path $destDir -Force | Out-Null
                 }
                 Copy-Item -LiteralPath $f.FullName -Destination $dest -Force
-                Write-Say "✓ 还原 $dest"
+                Write-NswOk "已还原 $dest"
                 $restored = $true
             }
-            if (-not $restored) { Write-Say "备份目录为空: $($latest.FullName)" }
+            if (-not $restored) { Write-NswNote "备份目录为空 $($latest.FullName)" }
         }
     }
 }
 
-Write-Host "`n完成。若仍残留 nsw 写入的代理/镜像配置，可手动执行："
-Write-Host '  git config --global --unset http.proxy'
-Write-Host '  npm config delete proxy'
-Write-Host '  pip config --user unset global.index-url'
+Write-Host ''
+Write-NswNote '若仍残留 nsw 写入的代理 / 镜像配置，可手动执行：'
+Write-NswInfo '  git config --global --unset http.proxy'
+Write-NswInfo '  npm config delete proxy'
+Write-NswInfo '  pip config --user unset global.index-url'
 Write-Host ''

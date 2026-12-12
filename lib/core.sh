@@ -104,8 +104,10 @@ nsw_describe_channel() {
 nsw_cmd_status() {
   local out mode addr pac hp t intent raw ch desc detail alive broken=0
 
-  printf '\n'
-  printf '  平台      %s\n' "$(nsw_platform_name)"
+  nsw_banner "nsw $NSW_VERSION" "全景：系统代理 + 各工具当前通道"
+
+  nsw_head "环境"
+  nsw_kv "平台" "$(nsw_platform_name)" 10
 
   out=$(nsw_platform_proxy)
   # shellcheck disable=SC2086
@@ -114,22 +116,21 @@ nsw_cmd_status() {
   addr=${2:--}
   pac=${3:--}
   case $mode in
-    pac)      printf '  系统代理  PAC %s\n' "$pac" ;;
-    http|https) printf '  系统代理  %s %s\n' "$mode" "$addr" ;;
-    *)        printf '  系统代理  未开启\n' ;;
+    pac)        nsw_kv "系统代理" "PAC $pac" 10 ;;
+    http|https) nsw_kv "系统代理" "$mode $addr" 10 ;;
+    *)          nsw_kv "系统代理" "未开启" 10 ;;
   esac
 
   if hp=$(nsw_proxy_endpoint) && nsw_probe_host_port "$hp"; then
-    printf '  代理状态  %s运行中%s %s\n' "$NSW_C_GREEN" "$NSW_C_RESET" "$hp"
+    nsw_kv "代理状态" "${NSW_C_GREEN}运行中${NSW_C_RESET} $hp" 10
     alive=1
   else
-    printf '  代理状态  %s未运行%s%s\n' "$NSW_C_YELLOW" "$NSW_C_RESET" \
-      "$([ -n "${hp:-}" ] && printf ' (%s 无响应)' "$hp")"
+    nsw_kv "代理状态" "${NSW_C_YELLOW}未运行${NSW_C_RESET}$([ -n "${hp:-}" ] && printf ' (%s 无响应)' "$hp")" 10
     alive=0
   fi
 
   nsw_head "工具"
-  printf '  工具      当前通道      生效方式\n'
+  nsw_thead "工具" "当前通道" "生效方式" 8 14
   nsw_rule
   for t in $NSW_TOOLS; do
     intent=$(nsw_config_tool_or_default "$t")
@@ -145,7 +146,7 @@ nsw_cmd_status() {
         # 配置写着 proxy，但端口已经没有监听：此刻真正会发生的是连接失败，
         # 不能只报「proxy」让人以为还能用（I5 的另一面）
         if [ "$alive" != "1" ]; then
-          ch='proxy!'
+          ch="${NSW_C_YELLOW}proxy!${NSW_C_RESET}"
           detail="$detail 端口无响应，请求会直接失败"
           broken=1
         fi ;;
@@ -154,15 +155,16 @@ nsw_cmd_status() {
     if [ "$intent" = "auto" ]; then
       intent="auto→$(nsw_resolve_channel auto)"
     fi
-    nsw_row "$t" "$ch" "$detail [$intent]"
+    nsw_row "$t" "$ch" "$detail [$intent]" 8 14
   done
 
-  printf '\n  系统代理只管浏览器：命令行工具不读 PAC，必须显式配置——这正是 nsw 的作用。\n'
+  nsw_head "说明"
+  nsw_note "系统代理只管浏览器：命令行工具不读 PAC，必须显式配置——这正是 nsw 的作用。"
   if [ "$broken" = "1" ]; then
-    printf '  %s配置仍指向已关闭的代理，git 等工具此刻会直接连不上；%s\n' "$NSW_C_YELLOW" "$NSW_C_RESET"
-    printf '  %s执行 nsw use default 回到镜像通道，或 nsw use off 直连。%s\n' "$NSW_C_YELLOW" "$NSW_C_RESET"
+    nsw_note "${NSW_C_YELLOW}配置仍指向已关闭的代理，git 等工具此刻会直接连不上。${NSW_C_RESET}"
+    nsw_note "${NSW_C_YELLOW}执行 nsw use default 回到镜像通道，或 nsw use off 直连。${NSW_C_RESET}"
   elif [ "$alive" != "1" ]; then
-    printf '  代理未运行；镜像通道不受影响，需要全速时再启动代理并执行 nsw use proxy。\n'
+    nsw_note "代理未运行；镜像通道不受影响，需要全速时再启动代理并执行 nsw use proxy。"
   fi
   printf '\n'
 }
@@ -191,6 +193,7 @@ nsw_cmd_use() {
     nsw_config_set_global_mirror "$mirror"
   fi
 
+  nsw_banner "nsw $NSW_VERSION" "切换通道"
   for t in $tools; do
     # default：回到每个工具各自的出厂策略（git=auto / npm=off / pip=mirror）
     if [ "$ch" = "default" ]; then
@@ -201,14 +204,15 @@ nsw_cmd_use() {
     nsw_apply_tool "$t" "$want" "$mirror" || { nsw_err "$t: 切换失败"; return 1; }
     nsw_config_set_tool "$t" "$want"
     case $NSW_APPLIED_CHANNEL in
-      proxy)  nsw_ok "$t → proxy（$(nsw_proxy_endpoint)）" ;;
-      mirror) nsw_ok "$t → mirror ($NSW_APPLIED_MIRROR)" ;;
-      *)      nsw_ok "$t → off（直连）" ;;
+      proxy)  nsw_ok "$t → ${NSW_C_CYAN}proxy${NSW_C_RESET}（$(nsw_proxy_endpoint)）" ;;
+      mirror) nsw_ok "$t → ${NSW_C_CYAN}mirror${NSW_C_RESET} ($NSW_APPLIED_MIRROR)" ;;
+      *)      nsw_ok "$t → ${NSW_C_DIM}off${NSW_C_RESET}（直连）" ;;
     esac
     if [ "$t" = "npm" ] && [ "$NSW_APPLIED_CHANNEL" = "proxy" ]; then
       nsw_warn "npm 官方源直连 1.59MB/s，走代理实测仅 225KB/s —— 确认这是你要的"
     fi
   done
+  printf '\n'
   return 0
 }
 
@@ -226,7 +230,7 @@ nsw_cmd_clone() {
     case $url in
       git@github.com:*) url="https://github.com/${url#git@github.com:}" ;;
     esac
-    nsw_info "通道: 代理 http://$hp"
+    nsw_note "通道  ${NSW_C_CYAN}代理${NSW_C_RESET}  http://$hp"
     git -c "http.proxy=http://$hp" \
         -c http.maxRequests=1 -c http.postBuffer=4294967296 \
         -c http.lowSpeedLimit=0 -c http.lowSpeedTime=999999 \
@@ -243,7 +247,7 @@ nsw_cmd_clone() {
     git@github.com:*)     target="${base}${url#git@github.com:}" ;;
     *)                    target=$url ;;
   esac
-  nsw_info "通道: 镜像 ${base}（代理未运行）"
+  nsw_note "通道  ${NSW_C_CYAN}镜像${NSW_C_RESET}  ${base}（代理未运行）"
   # 显式清空代理：gitconfig 里可能还留着上一轮写入的 http.proxy，
   # 不改就会被一个已关闭的代理带走（实测会报 Failed to connect）
   git -c http.proxy= -c https.proxy= \

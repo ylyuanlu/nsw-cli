@@ -7,9 +7,12 @@ Set-StrictMode -Version Latest
 
 $script:NSW_PROBE_PATH = 'octocat/Hello-World.git/info/refs?service=git-upload-pack'
 
+# 通道名最长 24 列（"mirror gh-proxy.com" = 19），用显示宽度对齐
+$script:NSW_BENCH_LABEL_WIDTH = 22
+
 function Write-NswBenchRow {
     param([string]$Label, [string]$Result)
-    Write-Host ("  {0,-24} {1}" -f $Label, $Result)
+    Write-Host ("    {0} {1}" -f (Format-NswPad -Text $Label -Width $script:NSW_BENCH_LABEL_WIDTH), $Result)
 }
 
 function Get-NswBenchVerdict {
@@ -24,8 +27,8 @@ function Get-NswBenchVerdict {
 }
 
 function Invoke-NswBench {
-    Write-NswHead '候选通道'
-    Write-NswBenchRow '通道' '探测结果'
+    Write-NswBanner -Title "nsw $script:NSW_VERSION" -Subtitle '候选通道'
+    Write-NswTableHead -C1 '通道' -C2 '探测结果' -C3 '' -W1 $script:NSW_BENCH_LABEL_WIDTH -W2 0
     Write-NswRule
 
     $usable = 0
@@ -40,7 +43,7 @@ function Invoke-NswBench {
         Write-NswBenchRow "proxy $hp" (Get-NswBenchVerdict -Code $code -Time $time)
         if ($code -eq '200') { $usable++ }
     } else {
-        Write-NswBenchRow 'proxy' ("$($script:NSW_C_YELLOW)✗ 未运行$($script:NSW_C_RESET)")
+        Write-NswBenchRow 'proxy' "$($script:NSW_C_YELLOW)✗ 未运行$($script:NSW_C_RESET)"
     }
 
     foreach ($line in (Get-NswMirrorLines -Family 'github')) {

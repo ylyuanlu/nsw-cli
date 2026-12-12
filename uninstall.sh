@@ -28,30 +28,31 @@ if [ "${1:-}" = "--restore" ]; then
   RESTORE=1
 fi
 
-step() { printf '\n▸ %s\n' "$*"; }
-say()  { printf '    %s\n' "$*"; }
+# 输出层与 nsw 命令共用一套视觉规范（颜色 / 缩进 / 对齐）
+# shellcheck source=lib/ui.sh
+. "$NSW_SRC/lib/ui.sh"
 
-printf '\nnsw 卸载器\n'
+nsw_banner "nsw 卸载器" "移除命令入口与 shell 集成"
 
 # ── 1. 移除命令软链（只在确实指向本仓库时）──────────────────
-step '移除命令'
+nsw_head "命令"
 if [ -L "$NSW_LINK" ]; then
   target=$(readlink "$NSW_LINK")
   case $target in
     "$NSW_SRC"/*)
       rm -f "$NSW_LINK"
-      say "✓ 已删除 $NSW_LINK" ;;
+      nsw_ok "已删除 $NSW_LINK" ;;
     *)
-      say "跳过：$NSW_LINK 指向 ${target}，不是本仓库" ;;
+      nsw_note "跳过 $NSW_LINK 指向 ${target}，不是本仓库" ;;
   esac
 elif [ -e "$NSW_LINK" ]; then
-  say "跳过：$NSW_LINK 不是软链"
+  nsw_note "跳过 $NSW_LINK 不是软链"
 else
-  say '软链不存在，跳过'
+  nsw_note '软链不存在，跳过'
 fi
 
 # ── 2. 移除 shell 集成块 ───────────────────────────────────
-step '移除 shell 集成'
+nsw_head "shell 集成"
 # 候选清单来自 lib/profile.sh：当前 shell 的 + 历史版本写过的那些。
 # 按标记删除，多扫几个文件无害：只删带标记的块。
 . "$NSW_SRC/lib/profile.sh"
@@ -63,17 +64,17 @@ while IFS= read -r profile; do
        /^# <<< nsw <<<$/ { skip = 0; next }
        !skip' "$profile" > "$tmp"
   mv "$tmp" "$profile"
-  say "✓ 已清理 $profile"
+  nsw_ok "已清理 $profile"
 done < <(nsw_profile_cleanup_candidates)
 
 # ── 3. 还原备份（可选）─────────────────────────────────────
-step '还原备份'
+nsw_head "还原备份"
 if [ "$RESTORE" != "1" ]; then
-  say '未指定 --restore，保留现有工具配置'
+  nsw_note '未指定 --restore，保留现有工具配置'
 else
   latest=$(find "$NSW_CONFIG_DIR/backup" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | tail -1 || true)
   if [ -z "$latest" ]; then
-    say '没有找到备份，跳过'
+    nsw_note '没有找到备份，跳过'
   else
     restored=0
     for f in "$latest"*; do
@@ -88,17 +89,19 @@ else
         *pip_pip.conf)          dest="$HOME/.pip/pip.conf" ;;
         *)                      dest='' ;;
       esac
-      [ -n "$dest" ] || { say "跳过无法定位的备份: $name"; continue; }
+      [ -n "$dest" ] || { nsw_note "跳过无法定位的备份 $name"; continue; }
       mkdir -p "$(dirname "$dest")"
       cp -p "$f" "$dest"
-      say "✓ 还原 $dest"
+      nsw_ok "已还原 $dest"
       restored=1
     done
-    [ "$restored" = "1" ] || say "备份目录为空: $latest"
+    [ "$restored" = "1" ] || nsw_note "备份目录为空 $latest"
   fi
 fi
 
-printf '\n完成。若仍残留 nsw 写入的代理/镜像配置，可手动执行：\n'
-printf '  git config --global --unset http.proxy\n'
-printf '  npm config delete proxy\n'
-printf '  pip3 config --user unset global.index-url\n\n'
+printf '\n'
+nsw_note '若仍残留 nsw 写入的代理 / 镜像配置，可手动执行：'
+nsw_info '  git config --global --unset http.proxy'
+nsw_info '  npm config delete proxy'
+nsw_info '  pip3 config --user unset global.index-url'
+printf '\n'

@@ -39,12 +39,35 @@
 
 ### 变更
 
+- **输出层整体重做**：统一「横幅 → 小节 → 条目」结构，缩进只有 2 / 4 两级，
+  颜色只用来表达状态（✓ 通过 ✗ 失败 ⚠ 警告 ○ 计划中 · 说明）。
+  安装器、卸载器、`status` / `use` / `clone` / `test` / `bench` / `doctor` 全部改版，
+  PowerShell 侧同步同一套规范（两侧输出结构逐行一致）
+  - **表格对齐改为按显示宽度计算**：CJK 一个字占 2 列、3 字节，而 `printf '%-10s'`
+    按字节补齐，中英文混排的列会错开（旧 `bench` 表头实测差 2 列）。
+    新增 `nsw_width`（bash：awk 字节级 UTF-8 解码；PowerShell：码点区间判断），
+    按 Unicode East Asian Width 算显示列数
+  - 表头与数据行共用同一套列宽算法（`nsw__row_core` / `Get-NswRowText`），
+    从结构上保证两行的内容起始列一致
+  - 宽度计算会跳过 ANSI 转义序列，否则带颜色的单元格会被算宽好几列
+  - `install.sh` / `install.ps1` 不再自带一套 `step`/`say`/`die`，改用共用的 UI 层；
+    `--check` 预检模式用 ○ 标记计划中的动作，区别于已完成的 ✓
+  - 版本号上移到 UI 层（横幅与 `--version` 共用一份），消除两处定义
+  - 新增 `tests/test_ui.bats`（9 个用例）与 `tests/windows/test_ui.Tests.ps1`（7 个用例），
+    锁定显示宽度、CJK 对齐、缩进层级与 stderr 无泄漏；bats 用例总数 63 → 72，
+    Pester 用例总数 71 → 78
 - **平台层归位到 `platform/`**：`lib/windows/platform.ps1` → `platform/windows.ps1`。三个平台的平台层现在都在同一个目录下（`darwin.sh` / `linux.sh` / `windows.ps1`），一眼能看全「哪些差异是平台造成的」。bash 版核心层跨 macOS / Linux 共用，PowerShell 版核心层整层重写不共用——这个结构差异保持不变
 - 端口探测不再强依赖 `nc`：缺 `nc` / `ncat` 时改用 bash 内建的 `/dev/tcp`（Linux 最小安装常常没有 netcat）。macOS 上 `nc` 存在时行为不变
 - `nsw_hostport_from_url` 放宽为接受主机名（`proxy.local:7890` 这类写法在 Linux 上很常见）
 - README：平台表补 Linux、补充多来源择优与已知限制、安装段改为「macOS / Linux」、徽章与目录结构同步；新增「两套实现的关系」与「为什么 Windows 需要 `.cmd` 包装」的说明
 - 文档三平台同步：`SECURITY.md` 的支持范围与读写 / 联网行为、Issue 模板的环境采集命令都覆盖 macOS / Linux / Windows
 - `install.sh` 依赖缺失提示不再写死「macOS 自带的 git/curl/nc」（Linux 上只需 git / curl）
+
+### 修复
+
+- `install.sh` 会把 `grep: ... No such file or directory` 打到 stderr：
+  集成块存在性检查直接 `grep` 了尚不存在的 profile 文件。改为先判文件存在再 grep
+- `nsw doctor` 的检查条目在第 0 列、小节标题在第 2 列，层级不一致；现已统一
 
 ### 已知限制
 

@@ -21,10 +21,9 @@ nsw__self_dir() {
 NSW_ROOT=$(dirname "$(nsw__self_dir "$0")")
 export NSW_ROOT
 
-# 版本号放在平台检查之前：平台拦截消息需要引用它，
+# 版本号在 lib/ui.sh 里定义（横幅与 --version 共用一份）。
+# ui.sh 在平台检查之前加载：平台拦截消息需要引用版本号，
 # 且 version 命令在任何平台都应能给出结果（便于排查）。
-NSW_VERSION='0.3.0'
-
 . "$NSW_ROOT/lib/ui.sh"
 
 NSW_OS=$(uname -s | tr '[:upper:]' '[:lower:]')

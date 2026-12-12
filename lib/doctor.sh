@@ -5,15 +5,15 @@
 nsw_cmd_doctor() {
   local problems=0 rules proxy intent hp tool raw ch
 
-  nsw_head "配置检查"
-  nsw_rule
+  nsw_banner "nsw $NSW_VERSION" "配置检查"
+  nsw_head "检查项"
 
   # 1. insteadOf 与 http.proxy 并存：insteadOf 抢先生效，代理形同虚设（坑 7 / I1）
   rules=$(nsw_adapter_git_has_mirror_rules && nsw_git --get-regexp '^url\..*\.insteadof$' 2>/dev/null)
   proxy=$(nsw_adapter_git_proxy_value)
   if [ -n "$rules" ] && [ -n "$proxy" ]; then
     nsw_warn "git 同时存在 insteadOf 规则与 http.proxy（规则会抢先匹配，代理失效）"
-    printf '%s\n' "$rules" | sed 's/^/      /'
+    printf '%s\n' "$rules" | sed 's/^/        /'
     problems=$((problems + 1))
   else
     nsw_ok "git 未出现 insteadOf 与 http.proxy 叠加"

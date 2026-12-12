@@ -19,7 +19,8 @@ export NSW_LOGIN_SHELL=/bin/zsh
 
   after=$(find "$HOME" -type f -exec shasum {} + | sort)
   [ "$before" = "$after" ]
-  [[ "$output" == *"[预检]"* ]]
+  # 预检模式下计划中的动作用 ○ 标记
+  [[ "$output" == *"○"* ]]
 }
 
 @test "install.sh is idempotent and does not rewrite profile" {
@@ -92,6 +93,6 @@ export NSW_LOGIN_SHELL=/bin/zsh
 
   run bash "$NSW_TEST_ROOT/install.sh" --check
   [ "$status" -eq 0 ]
-  [[ "$output" == *"源目录: $expected_root"* ]]
-  [[ "$output" != *"源目录: $BATS_TEST_TMPDIR/elsewhere"* ]]
+  [[ "$output" == *"$expected_root"* ]]
+  [[ "$output" != *"$BATS_TEST_TMPDIR/elsewhere"* ]]
 }

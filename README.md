@@ -140,6 +140,42 @@ nsw test git                # 用真实请求验证某个工具是否生效
 
 日常只需要记住一条：**默认不用管**。镜像常驻，点点开着或关掉都不影响命令可用性；想要 1 MB/s 而不是 200 KB/s 时，用 `nsw use proxy` 或 `nsw clone`。
 
+### 输出长什么样
+
+所有命令共用一套视觉规范：横幅 → 小节 → 条目，缩进只有 2 / 4 两级，颜色只用来表达状态。
+
+```
+  nsw 0.3.0  全景：系统代理 + 各工具当前通道
+
+  环境
+    平台       Ubuntu 24.04.4 LTS (x86_64)
+    系统代理   未开启
+    代理状态   未运行
+
+  工具
+    工具     当前通道       生效方式
+    ────────────────────────────────────────────────────────
+    git      off            直连 [mirror]
+    npm      proxy!         npm config proxy 端口无响应 [off]
+    pip      off            直连 [mirror]
+
+  说明
+    · 系统代理只管浏览器：命令行工具不读 PAC，必须显式配置——这正是 nsw 的作用。
+```
+
+| 符号 | 含义 |
+|---|---|
+| `✓` | 已完成 / 检查通过 |
+| `✗` | 失败 |
+| `⚠` | 警告 |
+| `○` | 计划中的动作（`--check` 预检模式） |
+| `·` | 说明性文字 |
+
+> **表格为什么能对齐**：CJK 一个字占 2 列、3 字节，而 `printf '%-10s'` 按字节补齐，
+> 直接用会让中英文混排的列错开。`nsw` 自己算显示宽度（按 Unicode East Asian Width），
+> 所以 `工具` 和 `git` 会被补到**同一屏幕列**。这条规则由 `tests/test_ui.bats` 与
+> `tests/windows/test_ui.Tests.ps1` 锁定。
+
 ### 通道
 
 | 通道 | 行为 |
@@ -245,7 +281,7 @@ probe_timeout = 20       # 探测超时（秒），镜像首包可能就要十�
 # macOS: brew install bats-core shellcheck
 # Linux: sudo apt install shellcheck python3-pip
 #        bats 建议按 CI 的方式克隆 bats-core v1.14（发行版仓库里的版本偏旧）
-bats tests/          # 63 个用例
+bats tests/          # 72 个用例
 shellcheck -x bin/nsw install.sh uninstall.sh lib/*.sh lib/adapters/*.sh platform/*.sh
 ```
 
@@ -253,7 +289,7 @@ shellcheck -x bin/nsw install.sh uninstall.sh lib/*.sh lib/adapters/*.sh platfor
 
 ```powershell
 # 依赖：Install-Module Pester -MinimumVersion 5.0 -Force
-pwsh -NoProfile -File tests/windows/run-tests.ps1       # 63 个用例
+pwsh -NoProfile -File tests/windows/run-tests.ps1       # 78 个用例
 pwsh -NoProfile -File tests/windows/check-syntax.ps1    # PS 5.1 / 7 双版本语法检查
 ```
 
@@ -276,6 +312,7 @@ lib/detect.sh             代理发现、端口与 HTTP 探测
 lib/bench.sh              候选通道可用性检测
 lib/doctor.sh             配置冲突与残留检查
 lib/profile.sh            shell 启动文件探测（按登录 shell 选，不按平台写死）
+lib/ui.sh                 输出层：颜色 · 符号 · 显示宽度 · 列对齐
 lib/adapters/*.sh         各工具的 apply / clean / detect / verify
 config/                   出厂配置模板与镜像清单（三平台共用）
 tests/                    bats 用例

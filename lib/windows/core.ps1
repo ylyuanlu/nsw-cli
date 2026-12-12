@@ -129,8 +129,10 @@ function Get-NswChannelDescription {
 }
 
 function Invoke-NswStatus {
-    Write-Host ''
-    Write-Host ("  平台      {0}" -f (Get-NswPlatformName))
+    Write-NswBanner -Title "nsw $script:NSW_VERSION" -Subtitle '全景：系统代理 + 各工具当前通道'
+
+    Write-NswHead '环境'
+    Write-NswKv -Label '平台' -Value (Get-NswPlatformName) -Width 10
 
     $out = Get-NswPlatformProxy
     $fields = $out -split ' '
@@ -139,24 +141,24 @@ function Invoke-NswStatus {
     $pac = if ($fields.Count -gt 2) { $fields[2] } else { '-' }
 
     switch ($mode) {
-        'pac' { Write-Host ("  系统代理  PAC {0}" -f $pac) }
-        { $_ -in @('http', 'https') } { Write-Host ("  系统代理  {0} {1}" -f $mode, $addr) }
-        default { Write-Host '  系统代理  未开启' }
+        'pac' { Write-NswKv -Label '系统代理' -Value "PAC $pac" -Width 10 }
+        { $_ -in @('http', 'https') } { Write-NswKv -Label '系统代理' -Value "$mode $addr" -Width 10 }
+        default { Write-NswKv -Label '系统代理' -Value '未开启' -Width 10 }
     }
 
     $hp = Get-NswProxyEndpoint
     $alive = $false
     if ($hp -and (Test-NswHostPort -HostPort $hp)) {
-        Write-Host ("  代理状态  {0}运行中{1} {2}" -f $script:NSW_C_GREEN, $script:NSW_C_RESET, $hp)
+        Write-NswKv -Label '代理状态' -Value "$($script:NSW_C_GREEN)运行中$($script:NSW_C_RESET) $hp" -Width 10
         $alive = $true
     } else {
         $suffix = ''
         if ($hp) { $suffix = " ($hp 无响应)" }
-        Write-Host ("  代理状态  {0}未运行{1}{2}" -f $script:NSW_C_YELLOW, $script:NSW_C_RESET, $suffix)
+        Write-NswKv -Label '代理状态' -Value "$($script:NSW_C_YELLOW)未运行$($script:NSW_C_RESET)$suffix" -Width 10
     }
 
     Write-NswHead '工具'
-    Write-Host '  工具      当前通道      生效方式'
+    Write-NswTableHead -C1 '工具' -C2 '当前通道' -C3 '生效方式' -W1 8 -W2 14
     Write-NswRule
 
     $broken = $false
@@ -177,7 +179,7 @@ function Invoke-NswStatus {
             if (-not $detail) { $detail = 'http.proxy' }
             # 配置写着 proxy，但端口已经没有监听：此刻真正会发生的是连接失败
             if (-not $alive) {
-                $ch = 'proxy!'
+                $ch = "$($script:NSW_C_YELLOW)proxy!$($script:NSW_C_RESET)"
                 $detail = "$detail 端口无响应，请求会直接失败"
                 $broken = $true
             }
@@ -188,16 +190,16 @@ function Invoke-NswStatus {
             $intent = "auto→$(Resolve-NswChannel -Channel 'auto')"
         }
 
-        Write-NswRow -Name $t -Channel $ch -Detail "$detail [$intent]"
+        Write-NswTableRow -C1 $t -C2 $ch -C3 "$detail [$intent]" -W1 8 -W2 14
     }
 
-    Write-Host ''
-    Write-Host '  系统代理只管浏览器：命令行工具不读 PAC，必须显式配置——这正是 nsw 的作用。'
+    Write-NswHead '说明'
+    Write-NswNote '系统代理只管浏览器：命令行工具不读 PAC，必须显式配置——这正是 nsw 的作用。'
     if ($broken) {
-        Write-Host ("  {0}配置仍指向已关闭的代理，git 等工具此刻会直接连不上；{1}" -f $script:NSW_C_YELLOW, $script:NSW_C_RESET)
-        Write-Host ("  {0}执行 nsw use default 回到镜像通道，或 nsw use off 直连。{1}" -f $script:NSW_C_YELLOW, $script:NSW_C_RESET)
+        Write-NswNote "$($script:NSW_C_YELLOW)配置仍指向已关闭的代理，git 等工具此刻会直接连不上。$($script:NSW_C_RESET)"
+        Write-NswNote "$($script:NSW_C_YELLOW)执行 nsw use default 回到镜像通道，或 nsw use off 直连。$($script:NSW_C_RESET)"
     } elseif (-not $alive) {
-        Write-Host '  代理未运行；镜像通道不受影响，需要全速时再启动代理并执行 nsw use proxy。'
+        Write-NswNote '代理未运行；镜像通道不受影响，需要全速时再启动代理并执行 nsw use proxy。'
     }
     Write-Host ''
     return 0
@@ -234,6 +236,7 @@ function Invoke-NswUse {
         Set-NswConfigGlobalMirror -Value $mirror
     }
 
+    Write-NswBanner -Title "nsw $script:NSW_VERSION" -Subtitle '切换通道'
     foreach ($t in $tools) {
         # default：回到每个工具各自的出厂策略（git=mirror / npm=off / pip=mirror）
         $want = if ($ch -eq 'default') { Get-NswToolDefault -Name $t } else { $ch }
@@ -246,13 +249,13 @@ function Invoke-NswUse {
 
         switch ($script:NSW_APPLIED_CHANNEL) {
             'proxy' {
-                Write-NswOk "$t → proxy（$(Get-NswProxyEndpoint)）"
+                Write-NswOk "$t → $($script:NSW_C_CYAN)proxy$($script:NSW_C_RESET)（$(Get-NswProxyEndpoint)）"
             }
             'mirror' {
-                Write-NswOk "$t → mirror ($($script:NSW_APPLIED_MIRROR))"
+                Write-NswOk "$t → $($script:NSW_C_CYAN)mirror$($script:NSW_C_RESET) ($($script:NSW_APPLIED_MIRROR))"
             }
             default {
-                Write-NswOk "$t → off（直连）"
+                Write-NswOk "$t → $($script:NSW_C_DIM)off$($script:NSW_C_RESET)（直连）"
             }
         }
 
@@ -260,6 +263,7 @@ function Invoke-NswUse {
             Write-NswWarn 'npm 官方源直连 1.59MB/s，走代理实测仅 225KB/s —— 确认这是你要的'
         }
     }
+    Write-Host ''
     return 0
 }
 
@@ -282,7 +286,7 @@ function Invoke-NswClone {
         if ($url -like 'git@github.com:*') {
             $url = "https://github.com/$($url.Substring(15))"
         }
-        Write-NswInfo "通道: 代理 http://$hp"
+        Write-NswNote "通道  $($script:NSW_C_CYAN)代理$($script:NSW_C_RESET)  http://$hp"
         & git -c "http.proxy=http://$hp" `
             -c http.maxRequests=1 -c http.postBuffer=4294967296 `
             -c http.lowSpeedLimit=0 -c http.lowSpeedTime=999999 `
@@ -303,7 +307,7 @@ function Invoke-NswClone {
     } else {
         $target = $url
     }
-    Write-NswInfo "通道: 镜像 $base（代理未运行）"
+    Write-NswNote "通道  $($script:NSW_C_CYAN)镜像$($script:NSW_C_RESET)  $base（代理未运行）"
     # 显式清空代理：gitconfig 里可能还留着上一轮写入的 http.proxy
     & git -c http.proxy= -c https.proxy= `
         -c http.maxRequests=1 -c http.postBuffer=4294967296 `

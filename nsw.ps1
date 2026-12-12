@@ -42,8 +42,6 @@ Initialize-NswColor
 # shellcheck source=/dev/null
 . (Join-Path $script:NSW_LIB 'doctor.ps1')
 
-$script:NSW_VERSION = '0.3.0'
-
 function Write-NswUsage {
     # 走信息流，避免污染 Invoke-NswMain 的返回值（退出码）
     $usage = @'

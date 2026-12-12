@@ -33,9 +33,12 @@ $script:NSW_CMD = Join-Path $script:NSW_BIN_DIR 'nsw.cmd'
 $script:CHECK = $false
 if ($args.Count -gt 0 -and $args[0] -eq '--check') { $script:CHECK = $true }
 
-function Write-Step { Write-Host "`n▸ $($args[0])" }
-function Write-Say  { Write-Host "    $($args[0])" }
-function Die       { Write-Host "    ✗ $($args[0])" -ForegroundColor Red; exit 1 }
+# 输出层与 nsw 命令共用一套视觉规范（颜色 / 缩进 / 对齐）
+. (Join-Path $PSScriptRoot 'lib\windows\ui.ps1')
+Initialize-NswColor
+
+function Write-Say { Write-NswInfo $args[0] }
+function Die      { Write-NswErr $args[0]; exit 1 }
 
 # pip 的配置文件候选路径（与 lib/windows/adapters/pip.ps1 的 Get-NswPipConfigPaths 一致）
 function Get-NswPipConfigPaths {
@@ -71,32 +74,35 @@ function Set-NswCmdWrapper {
     [System.IO.File]::WriteAllText($Path, $content, (New-Object System.Text.ASCIIEncoding))
 }
 
-$banner = 'nsw 安装器'
-if ($script:CHECK) { $banner = 'nsw 安装器（只读预检，不会修改任何文件）' }
-Write-Host "`n$banner"
-Write-Host "  源目录: $($script:NSW_ROOT)"
+if ($script:CHECK) {
+    Write-NswBanner -Title 'nsw 安装器' -Subtitle '只读预检 · 不会修改任何文件'
+} else {
+    Write-NswBanner -Title 'nsw 安装器' -Subtitle '配置 git / npm / pip 的网络通道'
+}
+
+Write-NswHead '环境'
+Write-NswKv -Label '源目录' -Value $script:NSW_ROOT -Width 10
 
 # ── 1. 平台预检 ────────────────────────────────────────────
-Write-Step '平台检查'
 # 不能用 $IsWindows：它是 PowerShell 6+ 才有的自动变量，
 # 在 5.1（Windows 10/11 系统自带）下未定义，StrictMode 会直接抛错。
 if ($env:OS -ne 'Windows_NT') {
     Die "Windows 版仅支持 Windows（当前: $($env:OS)）"
 }
 # 报告操作系统版本而非 PowerShell 版本（与 platform/windows.ps1 的 Get-NswPlatformName 一致）
-Write-Say "Windows $([System.Environment]::OSVersion.Version) (PowerShell $($PSVersionTable.PSVersion))"
+Write-NswKv -Label '系统' -Value "Windows $([System.Environment]::OSVersion.Version) (PowerShell $($PSVersionTable.PSVersion))" -Width 10
 
 # ── 2. 依赖检查 ────────────────────────────────────────────
-Write-Step '依赖检查'
+Write-NswHead '依赖'
 # git 必须存在：nsw 的核心就是写 git config。
 # npm / pip 缺失只提示不阻断 —— 不是所有用户都装了 Node / Python，
 # 缺了只是对应的适配器不生效，不影响其余功能。
 $hardMissing = @()
 foreach ($dep in @('git', 'npm', 'pip3', 'pip')) {
     if (Get-Command $dep -ErrorAction SilentlyContinue) {
-        Write-Say "✓ $dep"
+        Write-NswOk $dep
     } else {
-        Write-Say "✗ $dep 缺失"
+        Write-NswErr "$dep 缺失"
         if ($dep -eq 'git') { $hardMissing += $dep }
     }
 }
@@ -106,11 +112,11 @@ if ($hardMissing.Count -gt 0) {
 # pip3 / pip 都没有时提示（不阻断）
 if (-not (Get-Command pip3 -ErrorAction SilentlyContinue) -and
     -not (Get-Command pip -ErrorAction SilentlyContinue)) {
-    Write-Say '⚠ 未找到 pip，pip 相关通道将不生效'
+    Write-NswNote '未找到 pip，pip 相关通道将不生效'
 }
 
 # ── 3. 备份将被改动的配置 ──────────────────────────────────
-Write-Step '备份现有配置'
+Write-NswHead '备份'
 $backupDir = Join-Path $script:NSW_CONFIG_DIR ("backup/" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 $targets = @(
     (Join-Path $HOME '.gitconfig'),
@@ -127,7 +133,7 @@ $manifest = @()
 foreach ($f in $targets) {
     if (-not (Test-Path -LiteralPath $f)) { continue }
     if ($script:CHECK) {
-        Write-Say "[预检] 将备份 $f"
+        Write-NswPlan "备份 $f"
     } else {
         if (-not (Test-Path -LiteralPath $backupDir)) {
             New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
@@ -135,56 +141,56 @@ foreach ($f in $targets) {
         $name = ($f -replace [regex]::Escape($HOME + '\'), '') -replace '\\', '_'
         Copy-Item -LiteralPath $f -Destination (Join-Path $backupDir $name) -Force
         $manifest += "$name`t$f"
-        Write-Say "✓ $f"
+        Write-NswOk "备份 $f"
     }
     $backed = $true
 }
-if (-not $backed) { Write-Say '（没有需要备份的配置）' }
+if (-not $backed) { Write-NswNote '没有需要备份的配置' }
 if (-not $script:CHECK -and $backed) {
     # manifest 必须与备份文件同目录，uninstall.ps1 靠它还原原始路径
     $manifestPath = Join-Path $backupDir 'manifest.tsv'
     [System.IO.File]::WriteAllLines($manifestPath, $manifest, (New-Object System.Text.UTF8Encoding($false)))
-    Write-Say "备份目录: $backupDir"
+    Write-NswKv -Label '备份目录' -Value $backupDir -Width 10
 }
 
 # ── 4. 初始化用户配置 ──────────────────────────────────────
-Write-Step '初始化配置'
+Write-NswHead '配置'
 if (Test-Path -LiteralPath $script:NSW_CONFIG_FILE) {
-    Write-Say "已存在，保持不变: $($script:NSW_CONFIG_FILE)"
+    Write-NswOk "已存在，保持不变 $($script:NSW_CONFIG_FILE)"
 } elseif ($script:CHECK) {
-    Write-Say "[预检] 将创建 $($script:NSW_CONFIG_FILE)（git=mirror / npm=off / pip=mirror）"
+    Write-NswPlan "创建 $($script:NSW_CONFIG_FILE)（git=mirror / npm=off / pip=mirror）"
 } else {
     if (-not (Test-Path -LiteralPath $script:NSW_CONFIG_DIR)) {
         New-Item -ItemType Directory -Path $script:NSW_CONFIG_DIR -Force | Out-Null
     }
     Copy-Item -LiteralPath (Join-Path $script:NSW_ROOT 'config\nsw.conf') -Destination $script:NSW_CONFIG_FILE -Force
-    Write-Say "✓ $($script:NSW_CONFIG_FILE)"
+    Write-NswOk "已创建 $($script:NSW_CONFIG_FILE)"
 }
 
 # ── 5. 安装命令入口 ────────────────────────────────────────
-Write-Step '安装命令'
+Write-NswHead '命令'
 if (Test-Path -LiteralPath $script:NSW_CMD) {
     $existing = Get-Content -LiteralPath $script:NSW_CMD -Raw
     if ($existing -match [regex]::Escape($script:NSW_ROOT)) {
-        Write-Say '命令入口已存在且指向正确，跳过'
+        Write-NswOk "已存在且指向正确 $script:NSW_CMD"
     } elseif ($script:CHECK) {
-        Write-Say "[预检] 将更新 $script:NSW_CMD → $($script:NSW_ROOT)"
+        Write-NswPlan "更新 $script:NSW_CMD → $($script:NSW_ROOT)"
     } else {
         Set-NswCmdWrapper -Path $script:NSW_CMD -Root $script:NSW_ROOT
-        Write-Say "✓ $script:NSW_CMD → $($script:NSW_ROOT)"
+        Write-NswOk "已更新 $script:NSW_CMD → $($script:NSW_ROOT)"
     }
 } elseif ($script:CHECK) {
-    Write-Say "[预检] 将创建 $script:NSW_CMD → $($script:NSW_ROOT)"
+    Write-NswPlan "创建 $script:NSW_CMD → $($script:NSW_ROOT)"
 } else {
     if (-not (Test-Path -LiteralPath $script:NSW_BIN_DIR)) {
         New-Item -ItemType Directory -Path $script:NSW_BIN_DIR -Force | Out-Null
     }
     Set-NswCmdWrapper -Path $script:NSW_CMD -Root $script:NSW_ROOT
-    Write-Say "✓ $script:NSW_CMD → $($script:NSW_ROOT)"
+    Write-NswOk "已创建 $script:NSW_CMD → $($script:NSW_ROOT)"
 }
 
 # ── 6. PATH 集成（幂等）────────────────────────────────────
-Write-Step 'PATH 集成'
+Write-NswHead 'PATH 集成'
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 $inPath = $false
 if ($userPath) {
@@ -194,23 +200,23 @@ if ($userPath) {
     $inPath = @($parts | Where-Object { $_ -and (($_ -replace '\\+$', '') -eq $binDir) }).Count -gt 0
 }
 if ($inPath) {
-    Write-Say "已在用户 PATH 中，跳过: $($script:NSW_BIN_DIR)"
+    Write-NswOk "已在用户 PATH 中，跳过 $($script:NSW_BIN_DIR)"
 } elseif ($script:CHECK) {
-    Write-Say "[预检] 将把 $($script:NSW_BIN_DIR) 加入用户 PATH"
+    Write-NswPlan "把 $($script:NSW_BIN_DIR) 加入用户 PATH"
 } else {
     $newPath = if ($userPath) { "$userPath;$($script:NSW_BIN_DIR)" } else { $script:NSW_BIN_DIR }
     [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
-    Write-Say "✓ 已加入用户 PATH: $($script:NSW_BIN_DIR)"
+    Write-NswOk "已加入用户 PATH $($script:NSW_BIN_DIR)"
 }
 
 # ── 7. 完成 ────────────────────────────────────────────────
-Write-Step '完成'
+Write-Host ''
 if ($script:CHECK) {
-    Write-Say '预检结束，未修改任何文件。去掉 --check 即可正式安装。'
+    Write-NswNote '预检结束，未修改任何文件。去掉 --check 即可正式安装。'
 } else {
-    Write-Say '重新打开终端（让新的 PATH 生效）后即可使用：'
-    Write-Say '  nsw status'
-    Write-Say '  nsw use default'
-    Write-Say '  nsw bench'
+    Write-NswNote '重新打开终端（让新的 PATH 生效）后即可使用：'
+    Write-NswInfo '  nsw status'
+    Write-NswInfo '  nsw use default'
+    Write-NswInfo '  nsw bench'
 }
 Write-Host ''

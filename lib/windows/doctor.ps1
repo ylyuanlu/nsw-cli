@@ -8,8 +8,8 @@ Set-StrictMode -Version Latest
 function Invoke-NswDoctor {
     $problems = 0
 
-    Write-NswHead '配置检查'
-    Write-NswRule
+    Write-NswBanner -Title "nsw $script:NSW_VERSION" -Subtitle '配置检查'
+    Write-NswHead '检查项'
 
     # 1. insteadOf 与 http.proxy 并存：insteadOf 抢先生效，代理形同虚设（坑 7 / I1）
     $rules = ''

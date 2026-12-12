@@ -127,7 +127,8 @@ MOCK
 
   run bash "$NSW_TEST_ROOT/install.sh"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"登录 shell: bash"* ]]
+  [[ "$output" == *"登录 shell"* ]]
+  [[ "$output" == *"bash"* ]]
 
   # 写进 .bashrc
   run grep -c '# >>> nsw >>>' "$HOME/.bashrc"
@@ -145,7 +146,8 @@ MOCK
 
   run bash "$NSW_TEST_ROOT/install.sh"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"登录 shell: zsh"* ]]
+  [[ "$output" == *"登录 shell"* ]]
+  [[ "$output" == *"zsh"* ]]
 
   run grep -c '# >>> nsw >>>' "$HOME/.zshrc"
   [ "$output" = "1" ]

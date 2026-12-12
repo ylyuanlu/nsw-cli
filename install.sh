@@ -48,47 +48,55 @@ if [ "${1:-}" = "--check" ]; then
   CHECK=1
 fi
 
-step() { printf '\n▸ %s\n' "$*"; }
-say()  { printf '    %s\n' "$*"; }
-die()  { printf '    ✗ %s\n' "$*" >&2; exit 1; }
+# 输出层与 nsw 命令共用一套视觉规范（颜色 / 缩进 / 对齐）
+# shellcheck source=lib/ui.sh
+. "$NSW_SRC/lib/ui.sh"
 
-printf '\nnsw 安装器%s\n' "$([ "$CHECK" = "1" ] && printf '（只读预检，不会修改任何文件）')"
-printf '  源目录: %s\n' "$NSW_SRC"
+say()  { nsw_info "$*"; }
+die()  { nsw_err "$*"; exit 1; }
+
+if [ "$CHECK" = "1" ]; then
+  nsw_banner "nsw 安装器" "只读预检 · 不会修改任何文件"
+else
+  nsw_banner "nsw 安装器" "配置 git / npm / pip 的网络通道"
+fi
+
+nsw_head "环境"
+nsw_kv "源目录" "$NSW_SRC" 10
 
 # ── 1. 平台预检 ────────────────────────────────────────────
-step '平台检查'
 NSW_OS=$(uname -s)
 case "$NSW_OS" in
-  Darwin) say "macOS $(sw_vers -productVersion) ($(uname -m))" ;;
-  Linux)  say "Linux $(uname -r) ($(uname -m))" ;;
+  Darwin) nsw_kv "系统" "macOS $(sw_vers -productVersion) ($(uname -m))" 10 ;;
+  Linux)  nsw_kv "系统" "Linux $(uname -r) ($(uname -m))" 10 ;;
   *)      die "仅支持 macOS 与 Linux（当前: $NSW_OS）" ;;
 esac
 
 # ── 2. 依赖检查 ────────────────────────────────────────────
-step '依赖检查'
+nsw_head "依赖"
 missing=''
 for dep in git curl; do
   if command -v "$dep" >/dev/null 2>&1; then
-    say "✓ $dep"
+    nsw_ok "$dep"
   else
-    say "✗ $dep 缺失"
+    nsw_err "$dep 缺失"
     missing="$missing $dep"
   fi
 done
 # nc：macOS 自带；Linux 上不一定是标配，缺了会退回 bash 内建 /dev/tcp 探测，
 # 不阻断安装——不能让用户为了装工具先装 netcat。
 if command -v nc >/dev/null 2>&1; then
-  say "✓ nc"
+  nsw_ok "nc"
 elif [ "$NSW_OS" = "Darwin" ]; then
-  say "✗ nc 缺失"
+  nsw_err "nc 缺失"
   missing="$missing nc"
 else
-  say "· nc 缺失（将用 bash 内建 /dev/tcp 探测端口，不影响使用）"
+  nsw_note "nc 缺失（将用 bash 内建 /dev/tcp 探测端口，不影响使用）"
 fi
 [ -z "$missing" ] || die "缺少依赖:${missing}（git / curl 是必需的，请检查 PATH）"
 
 # ── 3. 备份将被改动的配置 ──────────────────────────────────
-step '备份现有配置'
+nsw_head "备份"
 BACKUP_DIR="$NSW_CONFIG_DIR/backup/$(date +%Y%m%d-%H%M%S)"
 targets=(
   "$HOME/.gitconfig"
@@ -101,75 +109,77 @@ backed=''
 for f in "${targets[@]}"; do
   [ -f "$f" ] || continue
   if [ "$CHECK" = "1" ]; then
-    say "[预检] 将备份 $f"
+    nsw_plan "备份 $f"
   else
     mkdir -p "$BACKUP_DIR"
     cp -p "$f" "$BACKUP_DIR/$(printf '%s' "${f#"$HOME"/}" | tr '/' '_')" \
       || die "备份失败: ${f}（已中止，不冒险改配置）"
-    say "✓ $f"
+    nsw_ok "备份 $f"
   fi
   backed='1'
 done
-[ -n "$backed" ] || say '（没有需要备份的配置）'
-[ "$CHECK" = "1" ] || [ -z "$backed" ] || say "备份目录: $BACKUP_DIR"
+[ -n "$backed" ] || nsw_note '没有需要备份的配置'
+[ "$CHECK" = "1" ] || [ -z "$backed" ] || nsw_kv "备份目录" "$BACKUP_DIR" 10
 
 # ── 4. 初始化用户配置 ──────────────────────────────────────
-step '初始化配置'
+nsw_head "配置"
 if [ -f "$NSW_CONFIG_DIR/config.ini" ]; then
-  say "已存在，保持不变: $NSW_CONFIG_DIR/config.ini"
+  nsw_ok "已存在，保持不变 $NSW_CONFIG_DIR/config.ini"
 elif [ "$CHECK" = "1" ]; then
-  say "[预检] 将创建 $NSW_CONFIG_DIR/config.ini（git=auto / npm=off / pip=mirror）"
+  nsw_plan "创建 $NSW_CONFIG_DIR/config.ini（git=auto / npm=off / pip=mirror）"
 else
   mkdir -p "$NSW_CONFIG_DIR"
   cp "$NSW_SRC/config/nsw.conf" "$NSW_CONFIG_DIR/config.ini"
-  say "✓ $NSW_CONFIG_DIR/config.ini"
+  nsw_ok "已创建 $NSW_CONFIG_DIR/config.ini"
 fi
 
 # ── 5. 建立命令软链 ────────────────────────────────────────
-step '安装命令'
+nsw_head "命令"
 if [ -L "$NSW_LINK" ] && [ "$(readlink "$NSW_LINK")" = "$NSW_SRC/bin/nsw" ]; then
-  say "软链已存在且指向正确，跳过"
+  nsw_ok "已存在且指向正确 $NSW_LINK"
 else
   if [ -e "$NSW_LINK" ] && [ ! -L "$NSW_LINK" ]; then
-    say "⚠ $NSW_LINK 已存在且不是软链，跳过（请自行处理）"
+    nsw_warn "$NSW_LINK 已存在且不是软链，跳过（请自行处理）"
   elif [ "$CHECK" = "1" ]; then
-    say "[预检] 将创建软链 $NSW_LINK → $NSW_SRC/bin/nsw"
+    nsw_plan "创建软链 $NSW_LINK → $NSW_SRC/bin/nsw"
   else
     mkdir -p "$NSW_BIN_DIR"
     ln -sfn "$NSW_SRC/bin/nsw" "$NSW_LINK"
     chmod +x "$NSW_SRC/bin/nsw"
-    say "✓ $NSW_LINK → $NSW_SRC/bin/nsw"
+    nsw_ok "已创建软链 $NSW_LINK → $NSW_SRC/bin/nsw"
   fi
 fi
 
 # ── 6. shell 集成（幂等 + 探测失败不猜）────────────────────
-step 'shell 集成'
 # shell 配置文件按「用户的登录 shell 实际会读哪个」来选，不按平台写死。
 # Ubuntu 默认 bash → 写 ~/.bashrc；装了 zsh 但登录 shell 还是 bash 的机器，
 # 绝不能写 ~/.zshrc（终端不读它，命令就不生效）。
 . "$NSW_SRC/lib/profile.sh"
 
 LOGIN_SHELL=$(nsw_login_shell_name 2>/dev/null || printf '')
-if [ -z "$LOGIN_SHELL" ]; then
-  say '未能识别登录 shell'
-else
-  say "登录 shell: $LOGIN_SHELL"
-fi
-
 PROFILE=$(nsw_profile_for_shell "$LOGIN_SHELL" "$NSW_OS" 2>/dev/null || printf '')
+
+nsw_head "shell 集成"
+if [ -z "$LOGIN_SHELL" ]; then
+  nsw_note '未能识别登录 shell'
+else
+  nsw_kv "登录 shell" "$LOGIN_SHELL" 12
+fi
 
 BLOCK_BEGIN='# >>> nsw >>>'
 BLOCK_END='# <<< nsw <<<'
 
 if [ -z "$PROFILE" ]; then
-  say '该 shell 无内置集成方式，请手动把下面几行加入你的 shell 配置：'
+  nsw_note '该 shell 无内置集成方式，请手动把下面几行加入你的 shell 配置：'
   printf '\n'
   nsw_profile_manual_steps "$LOGIN_SHELL" "$NSW_SRC"
   printf '\n'
-elif grep -qF "$BLOCK_BEGIN" "$PROFILE"; then
-  say "已集成，跳过: $PROFILE"
+elif [ -f "$PROFILE" ] && grep -qF "$BLOCK_BEGIN" "$PROFILE"; then
+  # 文件可能还不存在（首次安装），所以先判存在再 grep：
+  # 直接 grep 不存在的文件会把 "No such file or directory" 打到 stderr。
+  nsw_ok "已集成，跳过 $PROFILE"
 elif [ "$CHECK" = "1" ]; then
-  say "[预检] 将向 $PROFILE 追加 nsw 集成块"
+  nsw_plan "向 $PROFILE 追加 nsw 集成块"
 else
   {
     printf '\n%s\n' "$BLOCK_BEGIN"
@@ -178,17 +188,17 @@ else
     printf '[ -s "$NSW_DIR/lib/init.sh" ] && . "$NSW_DIR/lib/init.sh"\n'
     printf '%s\n' "$BLOCK_END"
   } >> "$PROFILE"
-  say "✓ 已写入 $PROFILE"
+  nsw_ok "已写入 $PROFILE"
 fi
 
 # ── 7. 完成 ────────────────────────────────────────────────
-step '完成'
+printf '\n'
 if [ "$CHECK" = "1" ]; then
-  say '预检结束，未修改任何文件。去掉 --check 即可正式安装。'
+  nsw_note '预检结束，未修改任何文件。去掉 --check 即可正式安装。'
 else
-  say '重新打开终端（或 source 你的 profile）后即可使用：'
-  say '  nsw status'
-  say '  nsw use default'
-  say '  nsw bench'
+  nsw_note '重新打开终端（或 source 你的 profile）后即可使用：'
+  nsw_info '  nsw status'
+  nsw_info '  nsw use default'
+  nsw_info '  nsw bench'
 fi
 printf '\n'

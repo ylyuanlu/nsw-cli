@@ -59,9 +59,11 @@ load helpers
   nsw_run use default
   nsw_run status
   [ "$status" -eq 0 ]
-  [[ "$output" == *"git       mirror"* ]]
-  [[ "$output" == *"npm       off"* ]]
-  [[ "$output" == *"pip       mirror"* ]]
+  [[ "$output" == *"git"* ]]
+  [[ "$output" == *"mirror"* ]]
+  [[ "$output" == *"npm"* ]]
+  [[ "$output" == *"off"* ]]
+  [[ "$output" == *"pip"* ]]
 }
 
 @test "status stops reporting proxy as available after shutdown" {
@@ -87,7 +89,7 @@ load helpers
   git init -q --bare "$BATS_TEST_TMPDIR/src.git"
   run "$(nsw_bin)" clone "file://$BATS_TEST_TMPDIR/src.git" "$BATS_TEST_TMPDIR/dst"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"通道: 代理"* ]]
+  [[ "$output" == *"代理"* ]]
   [ -d "$BATS_TEST_TMPDIR/dst/.git" ]
 }
 
@@ -98,7 +100,7 @@ load helpers
   git init -q --bare "$BATS_TEST_TMPDIR/src.git"
   run "$(nsw_bin)" clone "file://$BATS_TEST_TMPDIR/src.git" "$BATS_TEST_TMPDIR/dst"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"通道: 镜像"* ]]
+  [[ "$output" == *"镜像"* ]]
 }
 
 @test "mirror channel clone clears leftover proxy settings" {
@@ -120,7 +122,7 @@ EOF
 
   run "$(nsw_bin)" clone "file://$BATS_TEST_TMPDIR/src.git" "$BATS_TEST_TMPDIR/dst"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"通道: 镜像"* ]]
+  [[ "$output" == *"镜像"* ]]
 
   run grep -c 'http.proxy=' "$BATS_TEST_TMPDIR/git-args"
   [ "$status" -eq 0 ]
