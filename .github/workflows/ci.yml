@@ -100,12 +100,22 @@ jobs:
           ln -sf /bin/bash "$RUNNER_TEMP/bash32/bash"
           export PATH="$RUNNER_TEMP/bash32:$PATH"
           echo "bash: $(bash --version | head -1)"
+          # 打印平台与 locale：宽度计算依赖 locale 语义，出问题时这几行是关键线索
+          echo "uname: $(uname -a)"
+          echo "locale: LANG=${LANG:-<unset>} LC_ALL=${LC_ALL:-<unset>}"
+          echo "awk: $(command -v awk) -> $(awk --version 2>&1 | head -1)"
 
-          bats --formatter tap tests/ 2>&1 | tee "$RUNNER_TEMP/bats.log" || {
-            echo "::error::失败详情："
-            grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -40 | while IFS= read -r line; do
-              echo "::error::$line"
-            done
+          # --print-output-on-failure：把失败用例捕获到的输出一起打出来，
+          # 否则注解里只有「哪一行断言挂了」，看不到实际输出，排查全靠猜。
+          bats --formatter tap --print-output-on-failure tests/ 2>&1 | tee "$RUNNER_TEMP/bats.log" || {
+            # GitHub 的注解条数有限，逐行输出会被截断。
+            # 合成一条注解（支持多行），把失败用例与其输出一次带全。
+            echo "::error::bats 失败详情："
+            {
+              grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -80
+              echo "---- 日志末尾 ----"
+              tail -40 "$RUNNER_TEMP/bats.log"
+            } | tail -120
             exit 1
           }
   linux:
@@ -169,11 +179,17 @@ jobs:
         run: |
           set -o pipefail
 
-          bats --formatter tap tests/ 2>&1 | tee "$RUNNER_TEMP/bats.log" || {
-            echo "::error::失败详情："
-            grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -40 | while IFS= read -r line; do
-              echo "::error::$line"
-            done
+          # --print-output-on-failure：把失败用例捕获到的输出一起打出来，
+          # 否则注解里只有「哪一行断言挂了」，看不到实际输出，排查全靠猜。
+          bats --formatter tap --print-output-on-failure tests/ 2>&1 | tee "$RUNNER_TEMP/bats.log" || {
+            # GitHub 的注解条数有限，逐行输出会被截断。
+            # 合成一条注解（支持多行），把失败用例与其输出一次带全。
+            echo "::error::bats 失败详情："
+            {
+              grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -80
+              echo "---- 日志末尾 ----"
+              tail -40 "$RUNNER_TEMP/bats.log"
+            } | tail -120
             exit 1
           }
   windows:
