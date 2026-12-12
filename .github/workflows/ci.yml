@@ -108,14 +108,24 @@ jobs:
           # --print-output-on-failure：把失败用例捕获到的输出一起打出来，
           # 否则注解里只有「哪一行断言挂了」，看不到实际输出，排查全靠猜。
           bats --formatter tap --print-output-on-failure tests/ 2>&1 | tee "$RUNNER_TEMP/bats.log" || {
-            # GitHub 的注解条数有限，逐行输出会被截断。
-            # 合成一条注解（支持多行），把失败用例与其输出一次带全。
-            echo "::error::bats 失败详情（逐行注解，见下）"
-            # ::error:: 是按行解析的，多行只会注解第一行，所以逐行输出。
-            # --print-output-on-failure 让失败用例捕获到的输出也进来。
-            grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -60 | while IFS= read -r line; do
-              echo "::error::$line"
-            done
+            # 失败详情**合成一条注解**（用 %0A 编码换行）。
+            #
+            # 不要逐行输出 ::error::：GitHub 每个 job 最多保留 10 条注解，
+            # 逐行输出会被截断到只剩前 10 行 —— 恰好把最关键的
+            # 「失败用例的实际输出」切掉，只剩用例名，排查全靠猜。
+            # 一条注解带 %0A 则整段内容都在，不会被条数上限截断。
+            {
+              grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -60
+              echo "---- 日志末尾 ----"
+              tail -40 "$RUNNER_TEMP/bats.log"
+            } | tail -120 | awk '
+              BEGIN { printf "::error::bats 失败详情：" }
+              {
+                gsub(/%/, "%25", $0)   # 先转义 %，避免和 %0A 混淆
+                gsub(/\r/, "")
+                printf "%s%%0A", $0
+              }
+              END { printf "\n" }'
             exit 1
           }
   linux:
@@ -182,14 +192,24 @@ jobs:
           # --print-output-on-failure：把失败用例捕获到的输出一起打出来，
           # 否则注解里只有「哪一行断言挂了」，看不到实际输出，排查全靠猜。
           bats --formatter tap --print-output-on-failure tests/ 2>&1 | tee "$RUNNER_TEMP/bats.log" || {
-            # GitHub 的注解条数有限，逐行输出会被截断。
-            # 合成一条注解（支持多行），把失败用例与其输出一次带全。
-            echo "::error::bats 失败详情（逐行注解，见下）"
-            # ::error:: 是按行解析的，多行只会注解第一行，所以逐行输出。
-            # --print-output-on-failure 让失败用例捕获到的输出也进来。
-            grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -60 | while IFS= read -r line; do
-              echo "::error::$line"
-            done
+            # 失败详情**合成一条注解**（用 %0A 编码换行）。
+            #
+            # 不要逐行输出 ::error::：GitHub 每个 job 最多保留 10 条注解，
+            # 逐行输出会被截断到只剩前 10 行 —— 恰好把最关键的
+            # 「失败用例的实际输出」切掉，只剩用例名，排查全靠猜。
+            # 一条注解带 %0A 则整段内容都在，不会被条数上限截断。
+            {
+              grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -60
+              echo "---- 日志末尾 ----"
+              tail -40 "$RUNNER_TEMP/bats.log"
+            } | tail -120 | awk '
+              BEGIN { printf "::error::bats 失败详情：" }
+              {
+                gsub(/%/, "%25", $0)   # 先转义 %，避免和 %0A 混淆
+                gsub(/\r/, "")
+                printf "%s%%0A", $0
+              }
+              END { printf "\n" }'
             exit 1
           }
   windows:
