@@ -255,3 +255,46 @@ git 选规则时 **pushInsteadOf 优先于 insteadOf**（且取最长匹配）�
 
 **解法**：正则精确到键名结尾，`^url\.git@github\.com:\.insteadof$`。
 
+---
+
+## 六、验证与测试
+
+### 18. 手工验证脚本污染了用户的全局 gitconfig
+
+**现象**：跑完一个手工写的验证脚本后，用户的 `~/.gitconfig` 里多出了：
+
+```ini
+[url "https://ghproxy.net/https://github.com/"]
+	insteadOf = https://github.com/
+	insteadOf = git@github.com:
+```
+
+接着 `git push` 全部失败（`Repository not found`），而脚本本身是绿的。
+
+**根因**：git 默认把 `~/.gitconfig` 当全局配置。验证脚本直接调 `nsw use mirror`，
+而 nsw 的 git 适配器**就是往全局 git 配置里写规则**——这不是 bug，是它的设计。
+脚本没做隔离，等于拿用户真实的 git 配置当测试沙箱。
+
+**解法**：任何手工跑 nsw 的验证脚本，必须先把全局配置指向临时文件：
+
+```bash
+export GIT_CONFIG_GLOBAL="$(mktemp -d)/gitconfig"
+export GIT_CONFIG_SYSTEM=/dev/null
+```
+
+或者更省事：给脚本一个独立的 `HOME`，让 `~/.gitconfig` 落在临时目录里。
+
+仓库自带的夹具已经这么做了，不用手写：
+
+| 夹具 | 隔离方式 |
+|---|---|
+| `tests/windows/helpers.ps1` | `GIT_CONFIG_GLOBAL` + `GIT_CONFIG_SYSTEM=/dev/null` + 独立 `HOME` |
+| `tests/helpers.bash` | 独立 `HOME` + 固定 `XDG_CONFIG_HOME` |
+
+**顺带**：验证完顺手看一眼全局配置有没有残留，多半是被测工具「清理不干净」而不是
+「测试没隔离」——两者现象一样，但修的地方不同：
+
+```bash
+git config --global --get-regexp '^url\.'
+```
+

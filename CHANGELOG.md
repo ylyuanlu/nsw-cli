@@ -25,6 +25,7 @@
   两条都要写（只写 https 那条，`git@github.com:` 形式的 push 仍会被劫持）
 - `doctor` 新增一条检查：push 路径是否被镜像规则劫持。缺 `pushInsteadOf` 时报出来并提示重新下发
 - `doctor` 的「HTTPS→SSH 改写残留」检查不再误报 `pushInsteadOf`（它的 section 名同样以 `url.git@github.com:` 开头）
+- `docs/pitfalls.md` 新增坑 18：手工验证脚本必须先隔离 `GIT_CONFIG_GLOBAL`，否则会污染用户真实的 `~/.gitconfig`（仓库自带的 bats / Pester 夹具早已这么做了）
 
 ### 变更
 
