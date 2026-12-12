@@ -110,22 +110,26 @@ jobs:
           bats --formatter tap --print-output-on-failure tests/ 2>&1 | tee "$RUNNER_TEMP/bats.log" || {
             # 失败详情**合成一条注解**（用 %0A 编码换行）。
             #
-            # 不要逐行输出 ::error::：GitHub 每个 job 最多保留 10 条注解，
-            # 逐行输出会被截断到只剩前 10 行 —— 恰好把最关键的
-            # 「失败用例的实际输出」切掉，只剩用例名，排查全靠猜。
-            # 一条注解带 %0A 则整段内容都在，不会被条数上限截断。
-            {
-              grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -60
-              echo "---- 日志末尾 ----"
-              tail -40 "$RUNNER_TEMP/bats.log"
-            } | tail -120 | awk '
-              BEGIN { printf "::error::bats 失败详情：" }
+            # 两条约束：
+            #  1. 不要逐行输出 ::error:: —— GitHub 每个 job 最多保留 10 条注解，
+            #     逐行输出会被截断到只剩前 10 行，恰好把最关键的
+            #     「失败用例的实际输出」切掉，只剩用例名。
+            #  2. 转义用纯 bash，不要用 awk：
+            #     awk 各实现对 printf 的 UTF-8 与正则转义支持不一致，
+            #     macOS 的 awk 与 runner 上其他工具都可能让整条管道中途失败
+            #     （注解只剩半截，比没有注解更难排查）。
+            #     head 提前退出会让上游收到 SIGPIPE，pipefail + set -e 会直接
+            #     打断脚本，所以每一步都 || true 兜住。
+            detail=$(
               {
-                gsub(/%/, "%25", $0)   # 先转义 %，避免和 %0A 混淆
-                gsub(/\r/, "")
-                printf "%s%%0A", $0
-              }
-              END { printf "\n" }'
+                grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -60 || true
+                echo '---- 日志末尾 ----'
+                tail -40 "$RUNNER_TEMP/bats.log" || true
+              } | tail -120 || true
+            )
+            escaped=${detail//%/%25}      # 先转义 %，避免和 %0A 混淆
+            escaped=${escaped//$'\n'/%0A}  # 换行编码成 %0A
+            echo "::error::bats 失败详情：$escaped"
             exit 1
           }
   linux:
@@ -194,22 +198,26 @@ jobs:
           bats --formatter tap --print-output-on-failure tests/ 2>&1 | tee "$RUNNER_TEMP/bats.log" || {
             # 失败详情**合成一条注解**（用 %0A 编码换行）。
             #
-            # 不要逐行输出 ::error::：GitHub 每个 job 最多保留 10 条注解，
-            # 逐行输出会被截断到只剩前 10 行 —— 恰好把最关键的
-            # 「失败用例的实际输出」切掉，只剩用例名，排查全靠猜。
-            # 一条注解带 %0A 则整段内容都在，不会被条数上限截断。
-            {
-              grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -60
-              echo "---- 日志末尾 ----"
-              tail -40 "$RUNNER_TEMP/bats.log"
-            } | tail -120 | awk '
-              BEGIN { printf "::error::bats 失败详情：" }
+            # 两条约束：
+            #  1. 不要逐行输出 ::error:: —— GitHub 每个 job 最多保留 10 条注解，
+            #     逐行输出会被截断到只剩前 10 行，恰好把最关键的
+            #     「失败用例的实际输出」切掉，只剩用例名。
+            #  2. 转义用纯 bash，不要用 awk：
+            #     awk 各实现对 printf 的 UTF-8 与正则转义支持不一致，
+            #     macOS 的 awk 与 runner 上其他工具都可能让整条管道中途失败
+            #     （注解只剩半截，比没有注解更难排查）。
+            #     head 提前退出会让上游收到 SIGPIPE，pipefail + set -e 会直接
+            #     打断脚本，所以每一步都 || true 兜住。
+            detail=$(
               {
-                gsub(/%/, "%25", $0)   # 先转义 %，避免和 %0A 混淆
-                gsub(/\r/, "")
-                printf "%s%%0A", $0
-              }
-              END { printf "\n" }'
+                grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -60 || true
+                echo '---- 日志末尾 ----'
+                tail -40 "$RUNNER_TEMP/bats.log" || true
+              } | tail -120 || true
+            )
+            escaped=${detail//%/%25}      # 先转义 %，避免和 %0A 混淆
+            escaped=${escaped//$'\n'/%0A}  # 换行编码成 %0A
+            echo "::error::bats 失败详情：$escaped"
             exit 1
           }
   windows:
