@@ -257,7 +257,56 @@ git 选规则时 **pushInsteadOf 优先于 insteadOf**（且取最长匹配）�
 
 ---
 
-## 六、验证与测试
+## 六、shell 集成
+
+### 19. 集成块写进了终端根本不读的文件
+
+**现象**：Ubuntu 上装完 nsw，`nsw` 命令提示「command not found」，
+但集成块明明写进去了 —— 写的是 `~/.zshrc`，而用户终端跑的是 bash。
+
+**根因**：安装器按「`~/.zshrc` → `~/.bash_profile` → `~/.bashrc` → `~/.profile`
+取第一个存在的」来挑文件。这份清单是**跨平台写死的**，与用户实际用的 shell 无关。
+Ubuntu 上装了 zsh 的机器通常同时有 `~/.zshrc` 和 `~/.bashrc`，
+于是集成块被写进 `~/.zshrc` —— 而 bash 只读 `~/.bashrc`，不读 `~/.zshrc`。
+
+**写入 ≠ 生效**：shell 配置文件只在它对应的那个 shell 启动时被读取。
+写错文件，等于什么都没写。
+
+**解法**：先认登录 shell，再认它对应的启动文件：
+
+```bash
+# 登录 shell：系统账户库是权威来源（开新终端会启动哪个 shell）
+dscl . -read "/Users/$USER" UserShell    # macOS
+getent passwd "$(id -u)" | cut -d: -f7  # Linux
+
+# 登录 shell → 它会读的文件
+zsh  → ~/.zshrc          交互 shell（登录与非登录）都读
+bash → Linux: ~/.bashrc  终端起的是非登录交互 shell
+        macOS: ~/.bash_profile / .bash_login / .profile
+                           Terminal 起的是登录 shell，不读 .bashrc
+sh   → ~/.profile
+```
+
+**顺带两个坑**：
+
+1. `~/.profile` 与 `~/.bashrc` 不是一回事。`~/.profile` 只有**登录** shell
+   （`ssh` 登录、`su -`）才读；桌面终端起的是**非登录**交互 shell，只读 `~/.bashrc`。
+   macOS 的 Terminal 恰好相反 —— 它起登录 shell，所以 bash 用户在 macOS 上要写
+   `~/.bash_profile`。
+2. fish / csh / tcsh 的语法与 POSIX sh 不同（`set -gx`、`setenv`）。
+   把 POSIX 片段写进 `~/.config/fish/config.fish` 会让 fish 启动直接报错。
+   这类 shell 不该自动写，只给手动步骤。
+
+**验证**：
+
+```bash
+grep -l '# >>> nsw >>>' ~/.bashrc ~/.zshrc ~/.profile 2>/dev/null
+# 只应命中登录 shell 对应的那一个
+```
+
+---
+
+## 七、验证与测试
 
 ### 18. 手工验证脚本污染了用户的全局 gitconfig
 

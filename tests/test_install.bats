@@ -3,6 +3,11 @@
 
 load helpers
 
+# 集成块写进哪个文件取决于登录 shell，而这个用例要跨 macOS / Linux 稳定，
+# 所以显式指定登录 shell，不依赖 CI runner 的默认 shell。
+# 用例里写 .zshrc 还是 .bashrc 由它决定。
+export NSW_LOGIN_SHELL=/bin/zsh
+
 @test "install.sh --check does not modify any file" {
   # install.sh --check 不修改任何文件
   printf '# my zshrc\n' > "$HOME/.zshrc"
@@ -48,6 +53,7 @@ load helpers
 @test "uninstall.sh removes the symlink and the profile block" {
   # uninstall.sh 移除软链与 profile 集成块
   printf '# my zshrc\n' > "$HOME/.zshrc"
+  printf '# my bashrc\n' > "$HOME/.bashrc"
   bash "$NSW_TEST_ROOT/install.sh" >/dev/null
 
   run bash "$NSW_TEST_ROOT/uninstall.sh"

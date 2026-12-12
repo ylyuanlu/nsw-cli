@@ -52,7 +52,10 @@ fi
 
 # ── 2. 移除 shell 集成块 ───────────────────────────────────
 step '移除 shell 集成'
-for profile in "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.bashrc" "$HOME/.profile"; do
+# 候选清单来自 lib/profile.sh：当前 shell 的 + 历史版本写过的那些。
+# 按标记删除，多扫几个文件无害：只删带标记的块。
+. "$NSW_SRC/lib/profile.sh"
+while IFS= read -r profile; do
   [ -f "$profile" ] || continue
   grep -qF '# >>> nsw >>>' "$profile" || continue
   tmp="$profile.nsw.tmp.$$"
@@ -61,7 +64,7 @@ for profile in "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.bashrc" "$HOME/.prof
        !skip' "$profile" > "$tmp"
   mv "$tmp" "$profile"
   say "✓ 已清理 $profile"
-done
+done < <(nsw_profile_cleanup_candidates)
 
 # ── 3. 还原备份（可选）─────────────────────────────────────
 step '还原备份'

@@ -59,7 +59,9 @@ mkdir -p ~/Workspace/nsw && \
 
 安装会做四件事：备份将被修改的配置、创建 `~/.config/nsw/config.ini`、把 `nsw` 软链到 `~/.local/bin`、向 shell profile 追加一段加载语句（幂等，可重复执行）。
 
-> Linux 上探测到的 shell 配置文件按 `~/.zshrc` → `~/.bash_profile` → `~/.bashrc` → `~/.profile` 顺序取第一个存在的。都没有时安装器会打印手动步骤，不猜。
+> **集成块写进哪个文件，由你的登录 shell 决定**，不是按平台写死：安装器先查系统账户库（macOS `dscl` / Linux `getent`）拿到登录 shell，再写它自己会读的那个文件。Ubuntu 默认 bash → 写 `~/.bashrc`；装了 zsh 但登录 shell 还是 bash → 仍写 `~/.bashrc`，绝不写 `~/.zshrc`（终端不读它，写了不生效）。macOS 的 Terminal 起的是登录 shell，bash 用户写 `~/.bash_profile`。
+>
+> fish / csh 这类语法与 POSIX sh 不同的 shell 不自动写（POSIX 片段会让它们启动报错），改为打印该 shell 专用的手动步骤。
 
 ### macOS / Linux 卸载
 
@@ -243,7 +245,7 @@ probe_timeout = 20       # 探测超时（秒），镜像首包可能就要十�
 # macOS: brew install bats-core shellcheck
 # Linux: sudo apt install shellcheck python3-pip
 #        bats 建议按 CI 的方式克隆 bats-core v1.14（发行版仓库里的版本偏旧）
-bats tests/          # 44 个用例
+bats tests/          # 63 个用例
 shellcheck -x bin/nsw install.sh uninstall.sh lib/*.sh lib/adapters/*.sh platform/*.sh
 ```
 
@@ -273,6 +275,7 @@ lib/config.sh             配置与镜像清单解析
 lib/detect.sh             代理发现、端口与 HTTP 探测
 lib/bench.sh              候选通道可用性检测
 lib/doctor.sh             配置冲突与残留检查
+lib/profile.sh            shell 启动文件探测（按登录 shell 选，不按平台写死）
 lib/adapters/*.sh         各工具的 apply / clean / detect / verify
 config/                   出厂配置模板与镜像清单（三平台共用）
 tests/                    bats 用例

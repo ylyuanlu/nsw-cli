@@ -1,6 +1,7 @@
 # shellcheck shell=sh
 # nsw shell 集成
-# 由 ~/.zshrc 或 ~/.bashrc 通过以下两行加载：
+# 由 install.sh 写入「登录 shell 自己会读的那个启动文件」（~/.zshrc / ~/.bashrc /
+# ~/.bash_profile / ~/.profile 之一），加载方式是：
 #   export NSW_DIR="$HOME/Workspace/nsw"
 #   [ -s "$NSW_DIR/lib/init.sh" ] && . "$NSW_DIR/lib/init.sh"
 # 本文件必须兼容 POSIX sh 与 zsh（会被交互式 shell 直接 source），因此不使用 bash 特性。

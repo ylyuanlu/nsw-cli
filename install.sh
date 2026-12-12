@@ -144,23 +144,28 @@ fi
 
 # ── 6. shell 集成（幂等 + 探测失败不猜）────────────────────
 step 'shell 集成'
-PROFILE=''
-# 候选顺序：交互式 shell 常用的优先。Linux 上 ~/.profile 也常见，
-# 放在最后，避免抢掉用户真正在用的 ~/.bashrc。
-for cand in "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.bashrc" "$HOME/.profile"; do
-  if [ -f "$cand" ]; then
-    PROFILE=$cand
-    break
-  fi
-done
+# shell 配置文件按「用户的登录 shell 实际会读哪个」来选，不按平台写死。
+# Ubuntu 默认 bash → 写 ~/.bashrc；装了 zsh 但登录 shell 还是 bash 的机器，
+# 绝不能写 ~/.zshrc（终端不读它，命令就不生效）。
+. "$NSW_SRC/lib/profile.sh"
+
+LOGIN_SHELL=$(nsw_login_shell_name 2>/dev/null || printf '')
+if [ -z "$LOGIN_SHELL" ]; then
+  say '未能识别登录 shell'
+else
+  say "登录 shell: $LOGIN_SHELL"
+fi
+
+PROFILE=$(nsw_profile_for_shell "$LOGIN_SHELL" "$NSW_OS" 2>/dev/null || printf '')
 
 BLOCK_BEGIN='# >>> nsw >>>'
 BLOCK_END='# <<< nsw <<<'
 
 if [ -z "$PROFILE" ]; then
-  say '未能探测到 shell 配置文件，请手动把下面三行加入你的 profile：'
-  printf '\n    %s\n    export NSW_DIR="%s"\n    [ -s "%s/lib/init.sh" ] && . "%s/lib/init.sh"\n    %s\n\n' \
-    "$BLOCK_BEGIN" "$NSW_SRC" "$NSW_SRC" "$NSW_SRC" "$BLOCK_END"
+  say '该 shell 无内置集成方式，请手动把下面几行加入你的 shell 配置：'
+  printf '\n'
+  nsw_profile_manual_steps "$LOGIN_SHELL" "$NSW_SRC"
+  printf '\n'
 elif grep -qF "$BLOCK_BEGIN" "$PROFILE"; then
   say "已集成，跳过: $PROFILE"
 elif [ "$CHECK" = "1" ]; then

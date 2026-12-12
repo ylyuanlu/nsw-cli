@@ -26,6 +26,16 @@
 - `doctor` 新增一条检查：push 路径是否被镜像规则劫持。缺 `pushInsteadOf` 时报出来并提示重新下发
 - `doctor` 的「HTTPS→SSH 改写残留」检查不再误报 `pushInsteadOf`（它的 section 名同样以 `url.git@github.com:` 开头）
 - `docs/pitfalls.md` 新增坑 18：手工验证脚本必须先隔离 `GIT_CONFIG_GLOBAL`，否则会污染用户真实的 `~/.gitconfig`（仓库自带的 bats / Pester 夹具早已这么做了）
+- **shell 集成块不再写进终端不读的文件**（坑 19）：安装器原先按一份跨平台写死的清单挑
+  启动文件（`~/.zshrc` → `~/.bash_profile` → `~/.bashrc` → `~/.profile` 取第一个存在的），
+  与用户实际用的 shell 无关。Ubuntu 上装了 zsh 的机器通常同时有 `~/.zshrc` 和 `~/.bashrc`，
+  集成块于是被写进 `~/.zshrc`——而 bash 只读 `~/.bashrc`，命令装了却用不了。
+  现在改为「先认登录 shell（系统账户库 → `$SHELL`），再写它自己会读的那个文件」
+  - Ubuntu 默认 bash → `~/.bashrc`；装了 zsh 但登录 shell 仍是 bash → 仍写 `~/.bashrc`
+  - macOS 的 Terminal 起登录 shell → bash 用户写 `~/.bash_profile` / `.bash_login` / `.profile`（取已存在的那个）
+  - fish / csh / tcsh 语法与 POSIX sh 不同，不自动写（POSIX 片段会让它们启动报错），改为打印该 shell 专用的手动步骤
+  - 新增 `lib/profile.sh` 承载这段探测逻辑；`install.sh` 与 `uninstall.sh` 共用，避免两处清单漂移
+  - 新增 `tests/test_profile.bats`（14 个用例），bats 用例总数 49 → 63
 
 ### 变更
 
