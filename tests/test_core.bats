@@ -58,7 +58,13 @@ load helpers
   proxy_up 51081
   nsw_run use default
   nsw_run status
-  [ "$status" -eq 0 ]
+  # 失败时把退出码与输出打出来：断言挂了却看不到实际输出，排查全靠猜
+  if [ "$status" -ne 0 ]; then
+    echo "nsw status 退出码=$status" >&2
+    echo "--- 输出 ---" >&2
+    printf '%s\n' "$output" >&2
+    return 1
+  fi
   [[ "$output" == *"git"* ]]
   [[ "$output" == *"mirror"* ]]
   [[ "$output" == *"npm"* ]]

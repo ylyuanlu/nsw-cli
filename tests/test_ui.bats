@@ -138,7 +138,7 @@ PY
     out=$(nsw_pad "$s" 12)
     w=$(display_width "$out")
     [ "$w" = "12" ] || {
-      echo "标签[$s] 补齐后宽度=$w，期望 12" >&2
+      echo "标签[$s] 补齐后宽度=${w}，期望 12" >&2
       return 1
     }
   done
@@ -230,6 +230,88 @@ for line in sys.argv[1].split('\n'):
         bad.append((indent, line))
 assert not bad, f'缩进层级不一致: {bad}'
 PY
+}
+
+@test "no shell script lets a multibyte character join a variable name" {
+  # bash 3.2（macOS 自带）解析 `$var─` 时会把紧跟的多字节字符并进变量名，
+  # 变成查一个叫 "var─" 的变量 —— `set -u` 下直接 "unbound variable"，
+  # 整条命令非零退出。
+  #
+  # 这是 macOS 独有的坑：Darwin 的 isalpha() 对高位字节返回真，
+  # Linux（glibc）不会，所以同一份代码只在 macOS 上炸，
+  # 本机怎么测都测不出来（只能靠 CI 的 macOS 档发现）。
+  #
+  # 修法是给变量名加花括号（${var}），花括号明确终止变量名。
+  # 这个用例把整仓 shell 脚本扫一遍，防止以后再写进去。
+  #
+  # 注意：引号**不能**保护 —— `"$var─"` 里的变量名照样会被并掉多字节字符。
+  # 只有注释是安全的，所以扫描时要先去掉注释。
+  run python3 - "$NSW_TEST_ROOT" <<'PY'
+import os, re, sys
+
+root = sys.argv[1]
+files = []
+for sub in ('bin', 'lib', 'lib/adapters', 'platform', 'tests'):
+    d = os.path.join(root, sub)
+    if not os.path.isdir(d):
+        continue
+    for name in sorted(os.listdir(d)):
+        p = os.path.join(d, name)
+        if not os.path.isfile(p):
+            continue
+        if sub == 'bin' and name != 'nsw':
+            continue
+        if sub == 'tests' and not name.endswith('.bats'):
+            continue
+        if name.endswith(('.sh', '.bats')) or (sub == 'bin' and name == 'nsw'):
+            files.append(p)
+for extra in ('install.sh', 'uninstall.sh'):
+    p = os.path.join(root, extra)
+    if os.path.isfile(p):
+        files.append(p)
+
+# $变量名 后面紧跟非 ASCII
+pat = re.compile(r'\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]')
+
+def strip_comment(line):
+    """去掉 shell 注释：# 不在引号内时，其后到行尾都是注释。"""
+    out = []
+    quote = None
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if quote:
+            out.append(c)
+            if c == '\\' and quote == '"' and i + 1 < len(line):
+                out.append(line[i + 1]); i += 2; continue
+            if c == quote:
+                quote = None
+        else:
+            if c in ('"', "'"):
+                quote = c; out.append(c)
+            elif c == '#':
+                break   # 注释开始，后面的都不算
+            else:
+                out.append(c)
+        i += 1
+    return ''.join(out)
+
+bad = []
+for p in files:
+    with open(p, 'r', encoding='utf-8', errors='replace') as f:
+        for n, line in enumerate(f, 1):
+            code = strip_comment(line)
+            if pat.search(code):
+                bad.append('%s:%d: %s' % (os.path.relpath(p, root), n, line.strip()))
+
+if bad:
+    print('以下位置的 $var 后面紧跟多字节字符，bash 3.2 会把它并进变量名：', file=sys.stderr)
+    for b in bad:
+        print('  ' + b, file=sys.stderr)
+    print('改用 ${var}（花括号明确终止变量名）。', file=sys.stderr)
+    sys.exit(1)
+PY
+  [ "$status" -eq 0 ] || return 1
 }
 
 @test "install.sh output does not leak grep errors to stderr" {

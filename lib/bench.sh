@@ -35,7 +35,9 @@ nsw_cmd_bench() {
     nsw__bench_row "proxy $hp" "$(nsw__bench_verdict "$code" "$time")"
     [ "$code" = "200" ] && usable=$((usable + 1))
   else
-    nsw__bench_row "proxy" "$NSW_C_YELLOW✗ 未运行$NSW_C_RESET"
+    # ${NSW_C_YELLOW} 的花括号不能省：bash 3.2 会把紧跟的多字节字符
+    # 并进变量名（见 lib/ui.sh 的 nsw_rule 注释）。
+    nsw__bench_row "proxy" "${NSW_C_YELLOW}✗ 未运行$NSW_C_RESET"
   fi
 
   while IFS='|' read -r name base _; do

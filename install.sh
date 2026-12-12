@@ -69,7 +69,7 @@ NSW_OS=$(uname -s)
 case "$NSW_OS" in
   Darwin) nsw_kv "系统" "macOS $(sw_vers -productVersion) ($(uname -m))" 10 ;;
   Linux)  nsw_kv "系统" "Linux $(uname -r) ($(uname -m))" 10 ;;
-  *)      die "仅支持 macOS 与 Linux（当前: $NSW_OS）" ;;
+  *)      die "仅支持 macOS 与 Linux（当前: ${NSW_OS}）" ;;
 esac
 
 # ── 2. 依赖检查 ────────────────────────────────────────────

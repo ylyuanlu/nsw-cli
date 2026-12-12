@@ -229,10 +229,18 @@ nsw_head() {
 }
 
 # 分隔线（默认 56 列）。缩进 4 列，与表格内容对齐。
+#
+# 注意 `${line}` 的花括号不能省：
+# bash 3.2（macOS 自带）解析 `$line─` 时，会把紧跟的多字节字符并进变量名，
+# 变成查一个叫 "line─" 的变量 —— 在 `set -u` 下直接报
+# "unbound variable"，整条命令非零退出。
+# 这是 macOS 独有的坑：Darwin 的 isalpha() 对高位字节返回真，
+# Linux（glibc）不会，所以同一份代码只在 macOS 上炸。
+# 花括号明确终止变量名，各平台行为一致。
 nsw_rule() {
   local w=${1:-56} line='' i=0
   while [ "$i" -lt "$w" ]; do
-    line="$line─"
+    line="${line}─"
     i=$((i + 1))
   done
   printf '    %s%s%s\n' "$NSW_C_DIM" "$line" "$NSW_C_RESET"
