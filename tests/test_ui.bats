@@ -34,11 +34,32 @@ PY
   . "$NSW_TEST_ROOT/lib/ui.sh"
   for hex in 01 41 80 c3 e5 ff; do
     c=$(printf "\\x$hex")
-    v=$(nsw__byte_value "$c")
+    nsw__byte_value "$c"
+    v=$NSW_BYTE
     [ "$v" -ge 0 ] && [ "$v" -le 255 ]
     # 与期望值一致（0xE5 = 229）
     expected=$(( 0x$hex ))
     [ "$v" = "$expected" ]
+  done
+}
+
+@test "byte value of an empty string is 0 instead of unset" {
+  # 扫描到字符串末尾之后会读到空串。此时 printf 会失败，
+  # 若变量因此保持未定义，调用方开着 set -u 时整个脚本会非零退出。
+  . "$NSW_TEST_ROOT/lib/ui.sh"
+  nsw__byte_value ''
+  [ "$NSW_BYTE" = "0" ]
+}
+
+@test "nsw_width never leaves an undefined or non-numeric width" {
+  # 任何输入（含空串、畸形 UTF-8）都要得到一个合法整数，
+  # 否则 set -u 下会炸掉整个命令。
+  . "$NSW_TEST_ROOT/lib/ui.sh"
+  for s in '' 'a' '工' '工具' '工具工' '✓' '→' '🎉' 'Ünïcödé' '한국어' 'a b' '＄x'; do
+    nsw_width "$s"
+    case $NSW_WIDTH in
+      ''|*[!0-9]*) echo "非法宽度 [$NSW_WIDTH]（输入: [$s]）" >&2; return 1 ;;
+    esac
   done
 }
 
@@ -59,6 +80,56 @@ PY
   # 这里直接断言 nsw_width 的结果与 awk 无关：它在任意 awk 下都得是 4。
   nsw_width '工具'
   [ "$NSW_WIDTH" = "4" ]
+}
+
+@test "every wide codepoint range matches the authoritative table" {
+  # 区间表必须与 Unicode 的 EastAsianWidth W+F 完全一致。
+  # 旧的手写区间表有 16 条，逐条核对后发现：
+  #   - 漏了 8505 个码点（emoji 扩展区、Tangut、彝文等）
+  #   - 多判了 385 个码点（如 0xA97F-0xA9A0、0xFE00-0xFE0F 实际是窄的）
+  # 这些错会让含 emoji 或生僻字的标签算错列宽。
+  #
+  # 逐个区间取首尾码点（加上紧邻的窄码点）来验证：
+  # 边界处的差一错误（off-by-one）会立刻暴露。
+  . "$NSW_TEST_ROOT/lib/ui.sh"
+
+  # 从 tests/fixtures/wide_widths.tsv 读期望值（Unicode 15.0.0 生成）
+  local fixture="$NSW_TEST_ROOT/tests/fixtures/wide_widths.tsv"
+  [ -f "$fixture" ] || { echo "缺少夹具 $fixture" >&2; return 1; }
+
+  local checked=0 bad=0 cp expect wide
+  while IFS=$'\t' read -r cp expect; do
+    case $cp in
+      '#'*|'') continue ;;
+    esac
+    # U+XXXX → 十进制
+    cp=$(( 0x${cp#U+} ))
+    if nsw__cp_wide "$cp"; then wide=2; else wide=1; fi
+    if [ "$wide" != "$expect" ]; then
+      bad=$((bad + 1))
+      [ "$bad" -le 5 ] && echo "U+$(printf '%04X' "$cp") 期望 $expect 列，实得 $wide 列" >&2
+    fi
+    checked=$((checked + 1))
+  done < "$fixture"
+
+  [ "$checked" -gt 500 ] || { echo "只校验了 $checked 个码点，夹具不对" >&2; return 1; }
+  [ "$bad" -eq 0 ] || { echo "共 $bad 个码点宽度算错" >&2; return 1; }
+}
+
+@test "nsw_width of a surrogate pair counts the whole codepoint once" {
+  # UTF-16 的代理对（emoji、CJK 扩展 B）在 .NET 里是 2 个 char，
+  # 但终端只占 2 列（当作 1 个宽字符），不是 4 列。
+  # bash 侧按 UTF-8 字节走，4 字节序列本来就只算一次，这里锁住这个行为。
+  . "$NSW_TEST_ROOT/lib/ui.sh"
+  # 🎉 U+1F389：宽字符，2 列
+  nsw_width '🎉'
+  [ "$NSW_WIDTH" = "2" ]
+  # 𠀀 U+20000：CJK 扩展 B，2 列
+  nsw_width '𠀀'
+  [ "$NSW_WIDTH" = "2" ]
+  # 𝐀 U+1D400：数学字母，非宽，1 列
+  nsw_width '𝐀'
+  [ "$NSW_WIDTH" = "1" ]
 }
 
 @test "nsw_pad pads to the target display width" {

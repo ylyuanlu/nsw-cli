@@ -173,8 +173,11 @@ nsw test git                # 用真实请求验证某个工具是否生效
 
 > **表格为什么能对齐**：CJK 一个字占 2 列、3 字节，而 `printf '%-10s'` 按字节补齐，
 > 直接用会让中英文混排的列错开。`nsw` 自己算显示宽度（按 Unicode East Asian Width），
-> 所以 `工具` 和 `git` 会被补到**同一屏幕列**。这条规则由 `tests/test_ui.bats` 与
-> `tests/windows/test_ui.Tests.ps1` 锁定。
+> 所以 `工具` 和 `git` 会被补到**同一屏幕列**。
+>
+> 宽字符区间表以 Unicode 的 `EastAsianWidth` 为唯一真源，bash 与 PowerShell **内嵌同一份**，
+> 并共用 `tests/fixtures/wide_widths.tsv` 这份期望值做验收——任一端算错都会在 CI 里露出来。
+> 这条规则由 `tests/test_ui.bats` 与 `tests/windows/test_ui.Tests.ps1` 锁定。
 
 ### 通道
 
@@ -281,7 +284,7 @@ probe_timeout = 20       # 探测超时（秒），镜像首包可能就要十�
 # macOS: brew install bats-core shellcheck
 # Linux: sudo apt install shellcheck python3-pip
 #        bats 建议按 CI 的方式克隆 bats-core v1.14（发行版仓库里的版本偏旧）
-bats tests/          # 74 个用例
+bats tests/          # 78 个用例
 shellcheck -x bin/nsw install.sh uninstall.sh lib/*.sh lib/adapters/*.sh platform/*.sh
 ```
 
@@ -289,7 +292,7 @@ shellcheck -x bin/nsw install.sh uninstall.sh lib/*.sh lib/adapters/*.sh platfor
 
 ```powershell
 # 依赖：Install-Module Pester -MinimumVersion 5.0 -Force
-pwsh -NoProfile -File tests/windows/run-tests.ps1       # 78 个用例
+pwsh -NoProfile -File tests/windows/run-tests.ps1       # 81 个用例
 pwsh -NoProfile -File tests/windows/check-syntax.ps1    # PS 5.1 / 7 双版本语法检查
 ```
 
@@ -316,6 +319,7 @@ lib/ui.sh                 输出层：颜色 · 符号 · 显示宽度 · 列对
 lib/adapters/*.sh         各工具的 apply / clean / detect / verify
 config/                   出厂配置模板与镜像清单（三平台共用）
 tests/                    bats 用例
+tests/fixtures/           两端共用的期望值（如宽字符的显示列数）
 
 nsw.ps1                   Windows 入口
 nsw.cmd                   Windows 命令包装（见下）

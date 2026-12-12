@@ -52,15 +52,19 @@
       macOS 上会用 BSD awk，列会全错开
     - bash 3.2（macOS 自带）对高位字节返回**有符号**值（0xE5 → -27），
       不归一化到 0..255 就会把 CJK 首字节误判成 ASCII，宽度整个算错
+    - 判「是不是数字」时不能漏掉负号：`[!0-9]` 会把 `-27` 整条丢掉，
+      所有高位字节退化成 0 → 全被当成 ASCII → 宽度 = 字节数
+    - 扫描越界读到空串时变量必须先给初值：`printf` 失败会让它保持未定义，
+      调用方开着 `set -u` 时整个命令直接非零退出（与 UI 无关，极难定位）
   - 表头与数据行共用同一套列宽算法（`nsw__row_core` / `Get-NswRowText`），
     从结构上保证两行的内容起始列一致
   - 宽度计算会跳过 ANSI 转义序列，否则带颜色的单元格会被算宽好几列
   - `install.sh` / `install.ps1` 不再自带一套 `step`/`say`/`die`，改用共用的 UI 层；
     `--check` 预检模式用 ○ 标记计划中的动作，区别于已完成的 ✓
   - 版本号上移到 UI 层（横幅与 `--version` 共用一份），消除两处定义
-  - 新增 `tests/test_ui.bats`（11 个用例）与 `tests/windows/test_ui.Tests.ps1`（7 个用例），
-    锁定显示宽度、CJK 对齐、字节值符号归一、缩进层级与 stderr 无泄漏；
-    bats 用例总数 63 → 74，Pester 用例总数 71 → 78
+  - 新增 `tests/test_ui.bats`（15 个用例）与 `tests/windows/test_ui.Tests.ps1`（10 个用例），
+    锁定显示宽度、CJK 对齐、字节值符号归一、越界安全、缩进层级与 stderr 无泄漏；
+    bats 用例总数 63 → 78，Pester 用例总数 71 → 81
 - **平台层归位到 `platform/`**：`lib/windows/platform.ps1` → `platform/windows.ps1`。三个平台的平台层现在都在同一个目录下（`darwin.sh` / `linux.sh` / `windows.ps1`），一眼能看全「哪些差异是平台造成的」。bash 版核心层跨 macOS / Linux 共用，PowerShell 版核心层整层重写不共用——这个结构差异保持不变
 - 端口探测不再强依赖 `nc`：缺 `nc` / `ncat` 时改用 bash 内建的 `/dev/tcp`（Linux 最小安装常常没有 netcat）。macOS 上 `nc` 存在时行为不变
 - `nsw_hostport_from_url` 放宽为接受主机名（`proxy.local:7890` 这类写法在 Linux 上很常见）
@@ -70,6 +74,22 @@
 
 ### 修复
 
+- **Windows 侧表格在带颜色的单元格上会错列**：`nsw status` 在代理失效时
+  把通道名染成黄色（`proxy!`），而 PowerShell 的宽度计算**没跳过 ANSI 转义序列**，
+  `ESC[33m` 被算成 5 列，「生效方式」整列跟着歪——这正是「输出文本不对齐」的来源之一。
+  bash 侧原本就跳过了，两端行为不一致
+- **两端的宽字符区间表既不互相一致，也不符合 Unicode 标准**：bash 与 PowerShell
+  各写了一份 16 条区间的手写表，逐码点核对 `east_asian_width` 发现
+  **漏判 8505 个码点**（emoji 扩展区、Tangut、彝文）、**多判 385 个码点**
+  （如 `0xA97F-0xA9A0` 实际是窄的）。现改为内嵌同一份
+  Unicode 15.0.0 `EastAsianWidth` W+F 区间（121 条，两端逐条一致），
+  并以 `tests/fixtures/wide_widths.tsv` 为共同验收基准
+- **PowerShell 侧没处理代理对**：UTF-16 的代理对（emoji、CJK 扩展 B）是 2 个 `char`，
+  但终端只占 2 列。不合成完整码点的话，窄字符被算成 2 列、宽字符被算成 4 列
+- `nsw status` 慢：宽度计算每字节 fork 一个子 shell（`b=$(nsw__byte_value ...)`）。
+  改用 `printf -v` 直接写变量，宽度计算这一路径实测快约 4 倍
+  （同一 shell 内循环 200 次：572ms → 152ms）。
+  整条命令仍要 1.6 秒左右——瓶颈是 `npm config get` / `pip config list` 的 CLI 启动开销（约 0.9 秒），与 UI 无关
 - `install.sh` 会把 `grep: ... No such file or directory` 打到 stderr：
   集成块存在性检查直接 `grep` 了尚不存在的 profile 文件。改为先判文件存在再 grep
 - `nsw doctor` 的检查条目在第 0 列、小节标题在第 2 列，层级不一致；现已统一

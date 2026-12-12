@@ -55,33 +55,99 @@ function Initialize-NswColor {
 }
 
 # ── 显示宽度 ──────────────────────────────────────────────
+# East Asian Wide / Fullwidth 区间表（十六进制闭区间）
+#
+# 真源：Unicode 15.0.0 的 EastAsianWidth.txt，W + F 两类。
+# Ambiguous（A，如 ─ ✓ →）按 1 列算：绝大多数终端（非 CJK locale）如此，
+# 与 wcwidth() 的默认行为一致。
+#
+# 这份表必须与 bash 版 lib/ui.sh 里的 NSW_WIDE_RANGES 逐条一致，
+# 两端算出的列数不同会让同一份内容在 macOS 与 Windows 上排版不同。
+# tests/fixtures/wide_widths.tsv 是两边的共同验收基准。
+$script:NSW_WIDE_RANGES = @(
+    '1100-115F 231A-231B 2329-232A 23E9-23EC 23F0-23F0 23F3-23F3 25FD-25FE 2614-2615 2648-2653 267F-267F 2693-2693 26A1-26A1'
+    '26AA-26AB 26BD-26BE 26C4-26C5 26CE-26CE 26D4-26D4 26EA-26EA 26F2-26F3 26F5-26F5 26FA-26FA 26FD-26FD 2705-2705 270A-270B'
+    '2728-2728 274C-274C 274E-274E 2753-2755 2757-2757 2795-2797 27B0-27B0 27BF-27BF 2B1B-2B1C 2B50-2B50 2B55-2B55 2E80-2E99'
+    '2E9B-2EF3 2F00-2FD5 2FF0-2FFB 3000-303E 3041-3096 3099-30FF 3105-312F 3131-318E 3190-31E3 31F0-321E 3220-3247 3250-4DBF'
+    '4E00-A48C A490-A4C6 A960-A97C AC00-D7A3 F900-FAFF FE10-FE19 FE30-FE52 FE54-FE66 FE68-FE6B FF01-FF60 FFE0-FFE6 16FE0-16FE4'
+    '16FF0-16FF1 17000-187F7 18800-18CD5 18D00-18D08 1AFF0-1AFF3 1AFF5-1AFFB 1AFFD-1AFFE 1B000-1B122 1B132-1B132 1B150-1B152 1B155-1B155 1B164-1B167'
+    '1B170-1B2FB 1F004-1F004 1F0CF-1F0CF 1F18E-1F18E 1F191-1F19A 1F200-1F202 1F210-1F23B 1F240-1F248 1F250-1F251 1F260-1F265 1F300-1F320 1F32D-1F335'
+    '1F337-1F37C 1F37E-1F393 1F3A0-1F3CA 1F3CF-1F3D3 1F3E0-1F3F0 1F3F4-1F3F4 1F3F8-1F43E 1F440-1F440 1F442-1F4FC 1F4FF-1F53D 1F54B-1F54E 1F550-1F567'
+    '1F57A-1F57A 1F595-1F596 1F5A4-1F5A4 1F5FB-1F64F 1F680-1F6C5 1F6CC-1F6CC 1F6D0-1F6D2 1F6D5-1F6D7 1F6DC-1F6DF 1F6EB-1F6EC 1F6F4-1F6FC 1F7E0-1F7EB'
+    '1F7F0-1F7F0 1F90C-1F93A 1F93C-1F945 1F947-1F9FF 1FA70-1FA7C 1FA80-1FA88 1FA90-1FABD 1FABF-1FAC5 1FACE-1FADB 1FAE0-1FAE8 1FAF0-1FAF8 20000-2FFFD'
+    '30000-3FFFD'
+)
+
+# 解析成两个十进制数组（加载时一次，查询时二分）
+$script:NSW_WIDE_LO = @()
+$script:NSW_WIDE_HI = @()
+foreach ($__line in $script:NSW_WIDE_RANGES) {
+    foreach ($__range in ($__line -split '\s+')) {
+        if (-not $__range) { continue }
+        $parts = $__range -split '-'
+        $script:NSW_WIDE_LO += [int][System.Convert]::ToInt32($parts[0], 16)
+        $script:NSW_WIDE_HI += [int][System.Convert]::ToInt32($parts[1], 16)
+    }
+}
+Remove-Variable __line, __range, parts -ErrorAction SilentlyContinue
+
+# 码点是否 East Asian Wide / Fullwidth（占 2 显示列）
+# 二分查找：121 个区间，线性扫描每字符要 121 次比较。
+function Test-NswWideCodePoint {
+    param([int]$CodePoint)
+
+    $lo = 0
+    $hi = $script:NSW_WIDE_LO.Count - 1
+    while ($lo -le $hi) {
+        $mid = [int](($lo + $hi) / 2)
+        if ($CodePoint -lt $script:NSW_WIDE_LO[$mid]) {
+            $hi = $mid - 1
+        } elseif ($CodePoint -gt $script:NSW_WIDE_HI[$mid]) {
+            $lo = $mid + 1
+        } else {
+            return $true
+        }
+    }
+    return $false
+}
+
 # Get-NswDisplayWidth <字符串> → 终端显示列数
+#
+# 两个容易踩的细节（bash 版同）：
+#   1. ANSI 转义序列不占显示列，必须跳过。
+#      nsw status 在代理失效时会给通道名染色（proxy!），
+#      若把 ESC[33m 也算进去，后面整列都会错位。
+#   2. UTF-16 的代理对（emoji、CJK 扩展 B）要合成一个码点再判定宽度，
+#      否则一个字符被算成两个码元，窄字符会被算宽 2 列。
 function Get-NswDisplayWidth {
     param([string]$Text)
 
     if (-not $Text) { return 0 }
+
     $w = 0
-    foreach ($c in $Text.ToCharArray()) {
-        $cp = [int]$c
-        if ($cp -lt 0x1100) {
-            $w += 1
-        } elseif (($cp -ge 0x1100 -and $cp -le 0x115F) -or   # Hangul Jamo
-                  ($cp -ge 0x2E80 -and $cp -le 0x303E) -or   # CJK 部首 / 康熙 / 中日韩符号
-                  ($cp -ge 0x3041 -and $cp -le 0x33FF) -or   # 假名 / 谚文 / CJK 兼容
-                  ($cp -ge 0x3400 -and $cp -le 0x4DBF) -or   # CJK 扩展 A
-                  ($cp -ge 0x4E00 -and $cp -le 0x9FFF) -or   # CJK 统一表意文字
-                  ($cp -ge 0xA000 -and $cp -le 0xA4CF) -or   # 彝文
-                  ($cp -ge 0xA960 -and $cp -le 0xA97F) -or
-                  ($cp -ge 0xAC00 -and $cp -le 0xD7A3) -or   # 谚文音节
-                  ($cp -ge 0xF900 -and $cp -le 0xFAFF) -or   # CJK 兼容表意文字
-                  ($cp -ge 0xFE10 -and $cp -le 0xFE19) -or   # 竖排标点
-                  ($cp -ge 0xFE30 -and $cp -le 0xFE6F) -or   # CJK 兼容形式
-                  ($cp -ge 0xFF00 -and $cp -le 0xFF60) -or   # 全角 ASCII
-                  ($cp -ge 0xFFE0 -and $cp -le 0xFFE6)) {   # 全角货币符号
-            $w += 2
-        } else {
-            $w += 1
+    $i = 0
+    $len = $Text.Length
+    while ($i -lt $len) {
+        $ch = $Text[$i]
+
+        # ANSI 转义序列：ESC [ ... m，整段跳过
+        if ([int]$ch -eq 27) {
+            $i += 1
+            while ($i -lt $len -and [int]$Text[$i] -ne 109) { $i += 1 }  # 'm'
+            $i += 1
+            continue
         }
+
+        $cp = [int]$ch
+        # 代理对 → 合成完整码点（高代理 + 低代理）
+        if ([char]::IsHighSurrogate($ch) -and ($i + 1) -lt $len -and [char]::IsLowSurrogate($Text[$i + 1])) {
+            $cp = 0x10000 + (([int]$ch - 0xD800) -shl 10) + ([int]$Text[$i + 1] - 0xDC00)
+            $i += 2
+        } else {
+            $i += 1
+        }
+
+        if (Test-NswWideCodePoint -CodePoint $cp) { $w += 2 } else { $w += 1 }
     }
     return $w
 }

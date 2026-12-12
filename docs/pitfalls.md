@@ -352,7 +352,7 @@ macOS 上所有列就都错开了。所以宽度计算改用**纯 bash**：局�
 cp = (b - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
 ```
 
-**两个容易踩的细节**：
+**三个容易踩的细节**：
 
 1. **bash 3.2（macOS 自带）对高位字节返回有符号值**：
    `printf '%d' "'$c"` 对 0xE5 给出 **-27**（bash 5 给 229）。
@@ -365,8 +365,21 @@ cp = (b - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
    [ "$v" -lt 0 ] && v=$((v + 256))
    ```
 
-2. **宽度计算必须跳过 ANSI 转义序列**——带颜色的单元格如果把转义符算进宽度，
-   列会凭空宽出好几格。
+2. **判「是不是数字」时别漏掉负号**：用 `[!0-9]` 判定会把 `-27` 整条丢掉，
+   结果所有高位字节都退化成 0 → 全部被当成 ASCII → 宽度 = 字节数。
+   判据要写成 `[!0-9-]`。
+
+3. **扫描越界读到空串时，变量必须先给初值**：`printf` 对非法序列会失败，
+   若 `v` 因此保持未定义，调用方开着 `set -u` 时**整个脚本直接非零退出**——
+   表现是「命令莫名其妙失败」，与 UI 毫无关系，极难定位。
+
+   ```bash
+   local v=0
+   printf -v v '%d' "'$1" 2>/dev/null || v=0
+   ```
+
+**顺带**：宽度计算必须跳过 ANSI 转义序列——带颜色的单元格如果把转义符算进宽度，
+列会凭空宽出好几格。
 
 **顺带**：表头与数据行必须走**同一个**列宽算法（bash 的 `nsw__row_core`、
 PowerShell 的 `Get-NswRowText`）。各写一份的话，迟早有一处会漏掉参数。
@@ -381,6 +394,95 @@ def w(s): return sum(2 if unicodedata.east_asian_width(c) in ('W','F') else 1 fo
 print(w('工具'), w('git'))   # 4 3
 "
 ```
+
+### 21. 手写的宽字符区间表，两端还不一样
+
+**现象**：Windows 上 `nsw status` 的表格比 macOS 上宽一截，
+「生效方式」那一列整体错开；两边单独看都「像是对齐的」。
+
+**根因**：bash 版与 PowerShell 版各写了一份手写的宽字符区间表，
+而两份表**内容不同**，而且**都与 Unicode 标准不符**：
+
+- 两边的表只有 16 条区间，其中 bash 版把 `0xA97F-0xA9A0` 算成宽字符
+  （正确是 `0xA960-0xA97C`），把 `0xFE00-0xFE0F`（变体选择符）也算成宽字符。
+- 逐码点核对 Python 的 `unicodedata.east_asian_width`（Unicode 15.0.0）：
+  **漏判 8505 个码点**（emoji 扩展区、Tangut、彝文等），
+  **多判 385 个码点**。
+- 更要命的是 PowerShell 侧的旧实现**根本没跳过 ANSI 转义序列**，
+  而 `nsw status` 在代理失效时会给通道名染色（`proxy!`）：
+  `ESC[33m` 被算成 5 列，后面整列跟着歪。
+
+**解法**：区间表不要手写。
+
+1. 以 Unicode 的 `EastAsianWidth.txt`（W + F 两类）为唯一真源，
+   bash 与 PowerShell **内嵌同一份**。
+2. 把期望值固化成 `tests/fixtures/wide_widths.tsv`，
+   两边各自跑这份夹具——任一端算错都会在 CI 里露出来。
+3. 采样点要覆盖**每个区间的边界内外各一**，
+   否则 off-by-one（区间差一格）测不出来。
+
+```bash
+# 用 Python 生成夹具与区间表（一次性，生成后提交进仓库）
+python3 -c "
+import unicodedata
+rs, st, pv = [], None, None
+for cp in range(0x110000):
+    if unicodedata.east_asian_width(chr(cp)) in ('W','F'):
+        st = cp if st is None else st; pv = cp
+    elif st is not None:
+        rs.append((st, pv)); st = None
+print(' '.join('%X-%X' % r for r in rs))
+"
+```
+
+**顺带**：区间表有 121 条时，线性扫描每字符要 121 次比较——用二分查找，
+两端都是「解析成两个数组 + 二分」。
+
+**顺带**：**代理对（emoji、CJK 扩展 B）在 .NET 里是 2 个 `char`**，
+但终端只占 2 列（当作 1 个宽字符）。不把代理对合成一个码点，
+窄字符会被算成 2 列、宽字符被算成 4 列。
+
+```powershell
+# 高代理 + 低代理 → 完整码点
+$cp = 0x10000 + (([int]$ch - 0xD800) -shl 10) + ([int]$Text[$i + 1] - 0xDC00)
+```
+
+### 22. 每字节 fork 一次，命令慢 50 倍
+
+**现象**：`nsw status` 要 1.7 秒。逐段计时发现宽度计算占了其中一大截。
+
+**根因**：取字节值时用了命令替换：
+
+```bash
+b=$(nsw__byte_value "$c")   # 每个字节 fork 一个子 shell
+```
+
+一个 6 字节的「工具」要 fork 6 次，整条命令里的标签加起来几十次。
+实测对比（同一台机器，同一 shell 内循环 200 次 `nsw_width 工具`）：
+
+| 写法 | 耗时 |
+|---|---|
+| `b=$(printf '%d' "'$c")`（每次 fork） | 572 ms |
+| `printf -v b '%d' "'$c"`（不 fork） | 152 ms |
+
+单看「取一次字节值」的裸开销差距更大：200 次里
+命令替换 94 ms，`printf -v` 只要 2 ms。
+
+**解法**：`printf -v` 直接写变量，不 fork。
+函数改成把结果写进全局变量（`NSW_BYTE`），调用方直接读。
+
+```bash
+nsw__byte_value() {
+  local v=0
+  printf -v v '%d' "'$1" 2>/dev/null || v=0
+  # ... 归一化 ...
+  NSW_BYTE=$v
+}
+```
+
+**注意**：这条只解决**宽度计算**这一路径。整条 `nsw status` 仍要 1.6 秒左右——
+瓶颈是 `npm config get` / `pip config list` 的 CLI 启动开销（约 0.9 秒），
+与 UI 无关。别把两件事混在一起说。
 
 ---
 

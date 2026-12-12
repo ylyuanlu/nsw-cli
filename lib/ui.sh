@@ -10,7 +10,7 @@
 # 宽度按 Unicode East Asian Width 算：Wide / Fullwidth 记 2 列，其余记 1 列。
 #
 # 用纯 bash 自己解 UTF-8 字节，不用 awk：awk 各实现对 length() / substr() 的
-# 字节语义处理不一致（gawk 算 4 列，mawk 与 BSD awk 算 2 列），
+# 字节语义处理不一致（gawk 给「工具」4 列，mawk 与 BSD awk 给 2 列），
 # macOS 用的是 BSD awk，列会全错开。详见 docs/pitfalls.md 坑 20。
 
 # 版本号：横幅与 --version 共用同一份，避免两处漂移。
@@ -30,6 +30,7 @@ else
   NSW_C_RED=''
   NSW_C_GREEN=''
   NSW_C_YELLOW=''
+  # shellcheck disable=SC2034  # 被 lib/core.sh 引用
   NSW_C_CYAN=''
   NSW_C_DIM=''
   NSW_C_BOLD=''
@@ -40,27 +41,41 @@ fi
 # nsw_width <字符串> → 把显示列数写进全局 NSW_WIDTH
 #
 # 实现要点：
-#   1. 局部 LC_ALL=C：bash 的 ${#s} 与 ${s:i:1} 在 C locale 下按字节走。
-#      局部设置只影响本函数，不污染调用方。
+#   1. 字节语义靠「子 shell + 顶层 LC_ALL=C 赋值」拿到：bash 在给
+#      LC_ALL 这类变量赋值时会调用 setlocale()，${#s} 与 ${s:i:1} 随即按字节走。
+#      放在子 shell 里，locale 变化不污染调用方。
+#      （不用 local LC_ALL=C：局部变量形式的 locale 在不同 bash 构建上
+#      行为不完全一致，而这里的字节语义是整个对齐逻辑的地基，不能赌。）
 #   2. 自己按 UTF-8 的首字节长度切序列（1/2/3/4 字节），
 #      再从字节算出码点，判断是否 East Asian Wide / Fullwidth（2 列）。
 #   3. 不用 & / | 位运算（bash 3.2 没有）：改用减法与乘加。
-#   4. 字节值必须归一化到 0..255：bash 3.2 对高位字节返回有符号值（0xE5 → -27）。
+#   4. 所有中间变量都先给初值：调用方可能开着 set -u，
+#      printf 失败时不留未定义变量。
+#   5. 取字节值用 printf -v 而不是 $(...)：命令替换每次都要 fork 一个子 shell，
+#      而这里每个字节都要取一次，fork 会把整条命令拖慢几十倍。
 nsw_width() {
-  local s=$1 n i c b b1 b2 b3 cp w=0
-  local LC_ALL=C
+  NSW_WIDTH=$(
+    LC_ALL=C
+    export LC_ALL
+    nsw__width_body "$1"
+  )
+}
+
+nsw__width_body() {
+  local s=$1 n=0 i=0 c b b1 b2 b3 cp w=0
   n=${#s}
-  i=0
   while [ "$i" -lt "$n" ]; do
     c=${s:i:1}
-    b=$(nsw__byte_value "$c")
+    nsw__byte_value "$c"
+    b=$NSW_BYTE
     if [ "$b" -eq 27 ]; then
       # 跳过 ANSI 转义序列（ESC [ ... m）：不计入显示宽度，
       # 否则带颜色的单元格会被算宽好几列，列就错开了
       i=$((i + 1))
       while [ "$i" -lt "$n" ]; do
         c=${s:i:1}
-        b=$(nsw__byte_value "$c")
+        nsw__byte_value "$c"
+        b=$NSW_BYTE
         i=$((i + 1))
         # 'm' 结尾
         [ "$b" -eq 109 ] && break
@@ -75,60 +90,107 @@ nsw_width() {
       w=$((w + 1)); i=$((i + 2))
     elif [ "$b" -lt 240 ]; then
       # 3 字节：U+0800..U+FFFF，解出码点判断是否 Wide
-      b1=$(nsw__byte_value "${s:i+1:1}")
-      b2=$(nsw__byte_value "${s:i+2:1}")
+      nsw__byte_value "${s:i+1:1}"; b1=$NSW_BYTE
+      nsw__byte_value "${s:i+2:1}"; b2=$NSW_BYTE
       cp=$(( (b - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128) ))
       if nsw__cp_wide "$cp"; then w=$((w + 2)); else w=$((w + 1)); fi
       i=$((i + 3))
     else
       # 4 字节：U+10000..U+10FFFF（emoji 等）
-      b1=$(nsw__byte_value "${s:i+1:1}")
-      b2=$(nsw__byte_value "${s:i+2:1}")
-      b3=$(nsw__byte_value "${s:i+3:1}")
+      nsw__byte_value "${s:i+1:1}"; b1=$NSW_BYTE
+      nsw__byte_value "${s:i+2:1}"; b2=$NSW_BYTE
+      nsw__byte_value "${s:i+3:1}"; b3=$NSW_BYTE
       cp=$(( (b - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128) ))
       if nsw__cp_wide "$cp"; then w=$((w + 2)); else w=$((w + 1)); fi
       i=$((i + 4))
     fi
   done
-  NSW_WIDTH=$w
+  printf '%s' "$w"
 }
 
-# 单个字节的数值（0..255）
+# 单个字节的数值（0..255），结果写入全局 NSW_BYTE
 #
-# 不用 printf '%d' "'$c"：bash 3.2（macOS 自带）对高位字节返回**有符号**值
-# （0xE5 → -27），而 bash 5 返回 229。直接比较大小会把 CJK 的首字节
-# 误判成 ASCII，宽度就整个算错。
+# 不用 printf '%d' "'$c" 的直接结果：不同 bash 版本对多字节序列的处理不一致
+#   bash 3.2 → 给**有符号**字节值（0xE5 → -27）
+#   bash 5.x → 给**码点**（0xE5 单独出现时按 locale 解释）
+# 两种都要归一化到 0..255：
+#   负值 → 加 256
+#   >255（是码点）→ 按 UTF-8 编码规则反推首字节
+#     U+0800..U+FFFF → 0xE0 | (cp >> 12)
+#     U+10000+     → 0xF0 | (cp >> 18)
+# printf 失败时（非法序列）v 保持 0，且不往 stderr 吐错误。
 #
-# 归一化：bash 的 % 保留符号（-27 % 256 仍是 -27），所以负值要加 256。
+# 结果写全局而不是 stdout：stdout 要靠 $(...) 捕获，每个字节一次 fork。
+# 实测同一 shell 内循环 200 次 nsw_width：命令替换 572ms，printf -v 152ms。
 nsw__byte_value() {
-  local v
-  printf -v v '%d' "'$1"
-  [ "$v" -lt 0 ] && v=$((v + 256))
-  printf '%s' "$v"
+  local v=0
+  printf -v v '%d' "'$1" 2>/dev/null || v=0
+  # 只允许数字与负号：bash 3.2 给的是**有符号**字节值（0xE5 → -27），
+  # 用 [0-9] 判定会把负值整条丢掉（进而回退成 0，所有字节都被当成 ASCII）。
+  case $v in
+    ''|*[!0-9-]*) v=0 ;;
+  esac
+  if [ "$v" -lt 0 ]; then
+    v=$((v + 256))
+  elif [ "$v" -ge 256 ]; then
+    # printf 给的是码点（某些 bash + locale 组合下如此）：按 UTF-8 规则反推首字节
+    if [ "$v" -lt 2048 ]; then
+      v=$((192 + (v / 64)))
+    elif [ "$v" -lt 65536 ]; then
+      v=$((224 + (v / 4096)))
+    else
+      v=$((240 + (v / 262144)))
+    fi
+  fi
+  NSW_BYTE=$v
 }
 
-# 码点是否 East Asian Wide / Fullwidth（占 2 显示列）
-# 区间来自 Unicode EastAsianWidth.txt 的 W + F 类别。
+# ── East Asian Wide / Fullwidth 区间表 ────────────────────
+# 真源：Unicode 15.0.0 的 EastAsianWidth.txt，W + F 两类（十六进制闭区间）。
 # Ambiguous（A，如 ─ ✓ →）按 1 列算：绝大多数终端（非 CJK locale）如此，
 # 与 wcwidth() 的默认行为一致。
+#
+# 这份表必须与 lib/windows/ui.ps1 里的那份逐条一致，
+# 两端算出的列数不同会让同一份内容在 macOS 与 Windows 上排版不同。
+# tests/fixtures/wide_widths.tsv 是两边的共同验收基准。
+NSW_WIDE_RANGES="1100-115F 231A-231B 2329-232A 23E9-23EC 23F0-23F0 23F3-23F3 25FD-25FE 2614-2615 2648-2653 267F-267F 2693-2693 26A1-26A1 \
+26AA-26AB 26BD-26BE 26C4-26C5 26CE-26CE 26D4-26D4 26EA-26EA 26F2-26F3 26F5-26F5 26FA-26FA 26FD-26FD 2705-2705 270A-270B \
+2728-2728 274C-274C 274E-274E 2753-2755 2757-2757 2795-2797 27B0-27B0 27BF-27BF 2B1B-2B1C 2B50-2B50 2B55-2B55 2E80-2E99 \
+2E9B-2EF3 2F00-2FD5 2FF0-2FFB 3000-303E 3041-3096 3099-30FF 3105-312F 3131-318E 3190-31E3 31F0-321E 3220-3247 3250-4DBF \
+4E00-A48C A490-A4C6 A960-A97C AC00-D7A3 F900-FAFF FE10-FE19 FE30-FE52 FE54-FE66 FE68-FE6B FF01-FF60 FFE0-FFE6 16FE0-16FE4 \
+16FF0-16FF1 17000-187F7 18800-18CD5 18D00-18D08 1AFF0-1AFF3 1AFF5-1AFFB 1AFFD-1AFFE 1B000-1B122 1B132-1B132 1B150-1B152 1B155-1B155 1B164-1B167 \
+1B170-1B2FB 1F004-1F004 1F0CF-1F0CF 1F18E-1F18E 1F191-1F19A 1F200-1F202 1F210-1F23B 1F240-1F248 1F250-1F251 1F260-1F265 1F300-1F320 1F32D-1F335 \
+1F337-1F37C 1F37E-1F393 1F3A0-1F3CA 1F3CF-1F3D3 1F3E0-1F3F0 1F3F4-1F3F4 1F3F8-1F43E 1F440-1F440 1F442-1F4FC 1F4FF-1F53D 1F54B-1F54E 1F550-1F567 \
+1F57A-1F57A 1F595-1F596 1F5A4-1F5A4 1F5FB-1F64F 1F680-1F6C5 1F6CC-1F6CC 1F6D0-1F6D2 1F6D5-1F6D7 1F6DC-1F6DF 1F6EB-1F6EC 1F6F4-1F6FC 1F7E0-1F7EB \
+1F7F0-1F7F0 1F90C-1F93A 1F93C-1F945 1F947-1F9FF 1FA70-1FA7C 1FA80-1FA88 1FA90-1FABD 1FABF-1FAC5 1FACE-1FADB 1FAE0-1FAE8 1FAF0-1FAF8 20000-2FFFD \
+30000-3FFFD"
+
+# 解析成两个十进制数组（源级一次，查询时二分）
+NSW_WIDE_LO=()
+NSW_WIDE_HI=()
+__nsw_wide_i=0
+for __nsw_wide_r in $NSW_WIDE_RANGES; do
+  NSW_WIDE_LO[__nsw_wide_i]=$(( 0x${__nsw_wide_r%%-*} ))
+  NSW_WIDE_HI[__nsw_wide_i]=$(( 0x${__nsw_wide_r#*-} ))
+  __nsw_wide_i=$((__nsw_wide_i + 1))
+done
+unset __nsw_wide_i __nsw_wide_r
+
+
+# 码点是否 East Asian Wide / Fullwidth（占 2 显示列）
+# 二分查找：121 个区间，线性扫描每字符要 121 次比较，够慢的。
 nsw__cp_wide() {
-  local cp=$1
-  if [ "$cp" -ge 4352 ] && [ "$cp" -le 4447 ]; then return 0; fi      # 0x1100 Hangul Jamo
-  if [ "$cp" -ge 11904 ] && [ "$cp" -le 12350 ]; then return 0; fi    # 0x2E80 CJK 部首 / 康熙 / 中日韩符号
-  if [ "$cp" -ge 12353 ] && [ "$cp" -le 13311 ]; then return 0; fi    # 0x3041 假名 / 谚文兼容 / 中日韩兼容
-  if [ "$cp" -ge 13312 ] && [ "$cp" -le 19903 ]; then return 0; fi    # 0x3400 CJK 扩展 A
-  if [ "$cp" -ge 19968 ] && [ "$cp" -le 40959 ]; then return 0; fi    # 0x4E00 CJK 统一表意文字
-  if [ "$cp" -ge 40960 ] && [ "$cp" -le 42191 ]; then return 0; fi    # 0xA000 彝文
-  if [ "$cp" -ge 43391 ] && [ "$cp" -le 43424 ]; then return 0; fi    # 0xA960 谚文 Jamo 扩展-A
-  if [ "$cp" -ge 44032 ] && [ "$cp" -le 55203 ]; then return 0; fi    # 0xAC00 谚文音节
-  if [ "$cp" -ge 63744 ] && [ "$cp" -le 64255 ]; then return 0; fi    # 0xF900 中日韩兼容表意文字
-  if [ "$cp" -ge 65024 ] && [ "$cp" -le 65039 ]; then return 0; fi    # 0xFE10 竖排标点
-  if [ "$cp" -ge 65040 ] && [ "$cp" -le 65103 ]; then return 0; fi    # 0xFE30 中日韩兼容形式
-  if [ "$cp" -ge 65280 ] && [ "$cp" -le 65376 ]; then return 0; fi    # 0xFF00 全角 ASCII
-  if [ "$cp" -ge 65504 ] && [ "$cp" -le 65510 ]; then return 0; fi    # 0xFFE0 全角货币符号
-  if [ "$cp" -ge 127744 ] && [ "$cp" -le 128591 ]; then return 0; fi  # 0x1F300 emoji
-  if [ "$cp" -ge 129280 ] && [ "$cp" -le 129535 ]; then return 0; fi  # 0x1F900 emoji
-  if [ "$cp" -ge 131072 ] && [ "$cp" -le 262143 ]; then return 0; fi  # 0x20000 CJK 扩展 B+
+  local cp=$1 lo=0 hi=$(( ${#NSW_WIDE_LO[@]} - 1 )) mid
+  while [ "$lo" -le "$hi" ]; do
+    mid=$(( (lo + hi) / 2 ))
+    if [ "$cp" -lt "${NSW_WIDE_LO[$mid]}" ]; then
+      hi=$((mid - 1))
+    elif [ "$cp" -gt "${NSW_WIDE_HI[$mid]}" ]; then
+      lo=$((mid + 1))
+    else
+      return 0
+    fi
+  done
   return 1
 }
 

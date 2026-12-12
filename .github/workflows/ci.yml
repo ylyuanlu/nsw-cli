@@ -110,12 +110,12 @@ jobs:
           bats --formatter tap --print-output-on-failure tests/ 2>&1 | tee "$RUNNER_TEMP/bats.log" || {
             # GitHub 的注解条数有限，逐行输出会被截断。
             # 合成一条注解（支持多行），把失败用例与其输出一次带全。
-            echo "::error::bats 失败详情："
-            {
-              grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -80
-              echo "---- 日志末尾 ----"
-              tail -40 "$RUNNER_TEMP/bats.log"
-            } | tail -120
+            echo "::error::bats 失败详情（逐行注解，见下）"
+            # ::error:: 是按行解析的，多行只会注解第一行，所以逐行输出。
+            # --print-output-on-failure 让失败用例捕获到的输出也进来。
+            grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -60 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
             exit 1
           }
   linux:
@@ -184,12 +184,12 @@ jobs:
           bats --formatter tap --print-output-on-failure tests/ 2>&1 | tee "$RUNNER_TEMP/bats.log" || {
             # GitHub 的注解条数有限，逐行输出会被截断。
             # 合成一条注解（支持多行），把失败用例与其输出一次带全。
-            echo "::error::bats 失败详情："
-            {
-              grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -80
-              echo "---- 日志末尾 ----"
-              tail -40 "$RUNNER_TEMP/bats.log"
-            } | tail -120
+            echo "::error::bats 失败详情（逐行注解，见下）"
+            # ::error:: 是按行解析的，多行只会注解第一行，所以逐行输出。
+            # --print-output-on-failure 让失败用例捕获到的输出也进来。
+            grep -E '^not ok|^# ' "$RUNNER_TEMP/bats.log" | head -60 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
             exit 1
           }
   windows:
