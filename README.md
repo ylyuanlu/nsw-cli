@@ -162,6 +162,28 @@ nsw test git                # 用真实请求验证某个工具是否生效
 
 `git` 为什么不常驻代理？代理比镜像快 5 倍，但它是个本地进程：点点退出、重启换端口、开机还没启动，配置里那条 `http.proxy` 就变成死地址，git 会直接报错而不是回退。**把「有时更快」存进磁盘，换来的是「有时完全不可用」。** 镜像没有这个问题。
 
+### 镜像只管拉，推送走原地址
+
+镜像只提供读转发，**不接受 push**。而 `insteadOf` 对 fetch 与 push 同时生效，
+所以只用 `insteadOf` 的话，`git push` 也会被改写到镜像地址，报 `Repository not found`。
+
+`nsw` 因此在写镜像规则的同时，补两条 `pushInsteadOf` 恒等规则，把 push 放回真实 GitHub：
+
+| | 用的规则 | 实际地址 |
+|---|---|---|
+| `git clone` / `fetch` / `pull` | `insteadOf` | 镜像 |
+| `git push` | `pushInsteadOf` | 真实 GitHub |
+
+验证方法：
+
+```bash
+git remote get-url origin         # fetch 用的地址（镜像）
+git remote get-url --push origin  # push 用的地址（GitHub）
+```
+
+代价是 push 需要能直连 GitHub（或改用 `nsw use proxy` 走代理）。
+这是对的取舍——镜像本来就不支持推送。
+
 出厂配置：
 
 ```ini
@@ -203,7 +225,7 @@ probe_timeout = 20       # 探测超时（秒），镜像首包可能就要十�
 | `git clone` 报 `Failed to connect` | 同上：`http.proxy` 指向了没人监听的端口 |
 | `git clone` 报 `early EOF` | `nsw use default` 会补齐 `http.maxRequests=1` 等传输参数 |
 | 输入 HTTPS 却走了 SSH | 历史遗留的 `insteadOf` 规则把协议改写了，`nsw use default` 会清理 |
-| `git push` 报 `Repository not found` | 镜像通道的 `insteadOf` 也会改写 SSH 地址，push 前先 `nsw use off git`，推完 `nsw use default` 恢复 |
+| `git push` 报 `Repository not found` | 镜像不支持推送，旧配置的 `insteadOf` 把 push 地址也劫持到了镜像。`nsw use mirror` 重新下发即可（会补上 `pushInsteadOf`，让 push 走真实 GitHub） |
 | 镜像 429 | 镜像限流，隔一会儿再试或换 `mirrors.conf` 里的下一条 |
 | Linux 上 `status` 显示「系统代理 未开启」 | 代理客户端没开系统代理，或它只设了环境变量 —— `env | grep -i proxy` 确认；代理客户端开了但这里看不到，说明它既没写 `gsettings` 也没设环境变量 |
 | Linux 上代理端口对但探测不到 | 该端口只监听 IPv6 / 非回环地址时探测不到；`nsw status` 的「代理状态」一栏会显示实际用的端点 |

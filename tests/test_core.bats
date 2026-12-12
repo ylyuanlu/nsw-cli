@@ -21,7 +21,8 @@ load helpers
   run git config --global --get http.proxy
   [ "$status" -ne 0 ]
 
-  run git config --global --get-regexp '^url\..*insteadof'
+  # 正则要精确到 .insteadof 结尾：写成 'insteadof' 会连 pushInsteadOf 一起匹配
+  run git config --global --get-regexp '^url\..*\.insteadof$'
   [ "$status" -eq 0 ]
   [[ "$output" == *"https://ghproxy.net/https://github.com/"* ]]
 

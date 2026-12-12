@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# git 适配器：http.proxy + url.<base>.insteadOf
-# 全部踩坑见 docs/pitfalls.md（坑 1/2/3/4/5/6/7/8/9/10）
+# git 适配器：http.proxy + url.<base>.insteadOf + url.<base>.pushInsteadOf
+# 全部踩坑见 docs/pitfalls.md（坑 1/2/3/4/5/6/7/8/9/10/16）
 #
 # 契约: clean / apply_proxy / apply_mirror / detect
 
@@ -27,9 +27,13 @@ nsw_adapter_git_clean() {
 
 # I6：清理任意历史格式的 insteadOf 规则。
 # 不能用 --unset-regexp：git 2.39 对含 "/" 的 section 名匹配不可靠（坑 8）。
+# pushInsteadOf 也要清：它是坑 16 的产物，留着会挡住新规则。
 nsw_adapter_git__clear_url_rules() {
   local k
   for k in $(nsw_git --name-only --get-regexp '^url\..*\.insteadof$' 2>/dev/null); do
+    nsw_git --unset-all "${k%% *}" >/dev/null 2>&1 || true
+  done
+  for k in $(nsw_git --name-only --get-regexp '^url\..*\.pushinsteadof$' 2>/dev/null); do
     nsw_git --unset-all "${k%% *}" >/dev/null 2>&1 || true
   done
   for k in $(nsw_git --name-only --get-regexp '^url\..*' 2>/dev/null \
@@ -59,6 +63,14 @@ nsw_adapter_git_apply_mirror() {
   # I3：同一 base 的两条规则用 --add 累积为多值（拆成两个 section 会互相覆盖）
   nsw_git --add "url.${base}.insteadOf" "https://github.com/"
   nsw_git --add "url.${base}.insteadOf" "git@github.com:"
+  # 坑 16：镜像不支持 push，必须让 push 走真实 GitHub。
+  # pushInsteadOf 的优先级高于 insteadOf（git 选最长匹配，push 类规则先于 fetch 类），
+  # 所以这里用"恒等"映射把 GitHub 地址映射回自己：
+  #   fetch → insteadOf 命中 → 镜像
+  #   push  → pushInsteadOf 命中 → 原地址（真实 GitHub）
+  # 两条都要写：只写 https 那条，git@github.com: 形式的 push 仍会被劫持到镜像。
+  nsw_git --add "url.https://github.com/.pushInsteadOf" "https://github.com/"
+  nsw_git --add "url.git@github.com:.pushInsteadOf" "git@github.com:"
   nsw_adapter_git__apply_tuning
 }
 
@@ -102,6 +114,28 @@ EOF
 # 是否已有镜像改写规则（doctor 的冲突检查用）
 nsw_adapter_git_has_mirror_rules() {
   [ -n "$(nsw_git --name-only --get-regexp '^url\..*\.insteadof$' 2>/dev/null | head -1)" ]
+}
+
+# push 路径是否被镜像劫持（坑 16 的检测入口，doctor 用）
+# 判据：镜像规则存在，但没有匹配的 pushInsteadOf 恒等规则。
+# 缺了它，git push 会被改写到镜像地址，镜像不接受 push。
+#
+# 两个坑：
+#   1. git config --get-all <key> 返回的是**值**，不是 key=value，
+#      拿它跟 key 比会永远不匹配——所以用 --get-regexp 取 "key value"。
+#   2. git 输出里的 key 名是小写（pushinsteadof），比对时也要用小写。
+nsw_adapter_git_push_is_hijacked() {
+  local keys want
+  # 没有镜像规则就不存在劫持
+  [ -n "$(nsw_git --name-only --get-regexp '^url\..*\.insteadof$' 2>/dev/null | head -1)" ] || return 1
+
+  keys=$(nsw_git --get-regexp '^url\..*\.pushinsteadof$' 2>/dev/null)
+  # 两条恒等规则都要在：https 与 ssh 两个形式
+  for want in 'url.https://github.com/.pushinsteadof https://github.com/' \
+              'url.git@github.com:.pushinsteadof git@github.com:'; do
+    printf '%s\n' "$keys" | grep -qxF "$want" || return 0
+  done
+  return 1
 }
 
 # 实际连通性验证（nsw test git）：按当前通道探测 git 的 smart-http 端点

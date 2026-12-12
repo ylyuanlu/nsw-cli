@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# git 适配器回归用例 —— 覆盖 I1 / I2 / I3 / I5 / I6
+# git 适配器回归用例 —— 覆盖 I1 / I2 / I3 / I5 / I6 / 坑 16
 # 每条都来自一次真实踩坑（docs/pitfalls.md）
 
 load helpers
@@ -129,4 +129,73 @@ load helpers
   [ "$output" = "0" ]
   run git config --global --get http.lowSpeedTime
   [ "$output" = "999999" ]
+}
+
+@test "mirror channel lets fetch go to mirror but push go to github" {
+  # 镜像通道：fetch 走镜像，push 走真实 GitHub（坑 16）
+  # 镜像不支持 push，push 被改写到镜像会报 Repository not found
+  proxy_up 51081
+  nsw_run use mirror ghproxy.net git
+  [ "$status" -eq 0 ]
+
+  git init -q "$BATS_TEST_TMPDIR/repo"
+  cd "$BATS_TEST_TMPDIR/repo"
+  git remote add origin https://github.com/owner/repo.git
+
+  run git remote get-url origin
+  [ "$output" = "https://ghproxy.net/https://github.com/owner/repo.git" ]
+
+  run git remote get-url --push origin
+  [ "$output" = "https://github.com/owner/repo.git" ]
+}
+
+@test "mirror channel also lets ssh push go to github" {
+  # ssh 形式的 push 也必须放行（坑 16）
+  # 只写 https 那条 pushInsteadOf 时，git@github.com: 仍会被劫持到镜像
+  proxy_up 51081
+  nsw_run use mirror ghproxy.net git
+
+  git init -q "$BATS_TEST_TMPDIR/repo-ssh"
+  cd "$BATS_TEST_TMPDIR/repo-ssh"
+  git remote add origin git@github.com:owner/repo.git
+
+  run git remote get-url --push origin
+  [ "$output" = "git@github.com:owner/repo.git" ]
+}
+
+@test "pushinsteadof rules are removed when switching to another channel" {
+  # 切换通道时 pushInsteadOf 也要清掉（否则会挡住新规则）
+  proxy_up 51081
+  nsw_run use mirror ghproxy.net git
+  nsw_run use proxy git
+  [ "$status" -eq 0 ]
+
+  run git config --global --get-regexp '^url\..*\.pushinsteadof$'
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+}
+
+@test "doctor reports when push is hijacked by mirror rules" {
+  # 镜像规则存在但缺少 pushInsteadOf 时，doctor 要报出来（坑 16）
+  proxy_up 51081
+  nsw_run use mirror ghproxy.net git
+
+  # 手工删掉 pushInsteadOf，模拟旧版本留下的配置
+  git config --global --unset-all 'url.https://github.com/.pushInsteadOf'
+  git config --global --unset-all 'url.git@github.com:.pushInsteadOf'
+
+  nsw_run doctor
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"push 会被镜像规则劫持"* ]]
+}
+
+@test "doctor passes when push is not hijacked" {
+  # 正常镜像配置下 doctor 不该报 push 问题
+  proxy_up 51081
+  nsw_run use default
+  [ "$status" -eq 0 ]
+
+  nsw_run doctor
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"push 走真实 GitHub"* ]]
 }

@@ -17,6 +17,15 @@
   - 新增 `tests/test_linux_platform.bats`（8 个 Linux 专有用例），bats 用例总数 36 → 44
   - CI 新增 `linux` 档（ubuntu-22.04 / ubuntu-24.04），跑 shellcheck + bats
 
+### 修复
+
+- **镜像通道不再劫持 `git push`**（坑 16，最严重的一个）：`insteadOf` 对 fetch 与 push 同时生效，
+  而镜像只提供读转发、不接受 push——旧实现下 `git push` 会被改写到镜像地址，报 `Repository not found`。
+  现在镜像通道同时写两条 `pushInsteadOf` 恒等规则：fetch 走镜像，push 走真实 GitHub。
+  两条都要写（只写 https 那条，`git@github.com:` 形式的 push 仍会被劫持）
+- `doctor` 新增一条检查：push 路径是否被镜像规则劫持。缺 `pushInsteadOf` 时报出来并提示重新下发
+- `doctor` 的「HTTPS→SSH 改写残留」检查不再误报 `pushInsteadOf`（它的 section 名同样以 `url.git@github.com:` 开头）
+
 ### 变更
 
 - **平台层归位到 `platform/`**：`lib/windows/platform.ps1` → `platform/windows.ps1`。三个平台的平台层现在都在同一个目录下（`darwin.sh` / `linux.sh` / `windows.ps1`），一眼能看全「哪些差异是平台造成的」。bash 版核心层跨 macOS / Linux 共用，PowerShell 版核心层整层重写不共用——这个结构差异保持不变

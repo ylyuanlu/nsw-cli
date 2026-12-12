@@ -54,7 +54,8 @@ Describe 'use default' {
         Invoke-NswUse -Rest @('default') | Should -Be 0
 
         # git 落镜像改写规则，且不含 http.proxy
-        $rules = Invoke-NswGit config --global --get-regexp '^url\..*insteadof'
+        # 正则要精确到 .insteadof 结尾：写成 'insteadof' 会连 pushInsteadOf 一起匹配
+        $rules = Invoke-NswGit config --global --get-regexp '^url\..*\.insteadof$'
         $rules | Should -Not -BeNullOrEmpty
         $rules | Should -Match 'https://ghproxy\.net/https://github\.com/'
         (Invoke-NswGit config --global --get http.proxy) | Should -BeNullOrEmpty
@@ -70,7 +71,7 @@ Describe 'use default' {
         Set-NswMockProxyUp -Port 51081
         Invoke-NswUse -Rest @('mirror', 'ghproxy.net', 'git') | Should -Be 0
 
-        $rules = Invoke-NswGit config --global --get-regexp '^url\..*insteadof'
+        $rules = Invoke-NswGit config --global --get-regexp '^url\..*\.insteadof$'
         @($rules).Count | Should -Be 2
         ($rules -join ' ') | Should -Match 'https://github\.com/'
         ($rules -join ' ') | Should -Match 'git@github\.com:'
@@ -80,7 +81,7 @@ Describe 'use default' {
         Set-NswMockProxyUp -Port 51081
         Invoke-NswUse -Rest @('mirror', 'ghproxy.net', 'git') | Should -Be 0
 
-        $rules = Invoke-NswGit config --global --get-regexp '^url\..*insteadof'
+        $rules = Invoke-NswGit config --global --get-regexp '^url\..*\.insteadof$'
         ($rules -join ' ') | Should -Match 'url\.https://ghproxy\.net/https://github\.com/\.insteadof'
     }
 }

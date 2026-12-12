@@ -183,3 +183,75 @@ npm config set https-proxy http://127.0.0.1:51081
 | 清华源 | **299 KB/s** |
 
 **解法**：`pip` 默认走镜像。这条也说明「一个全局代理开关」在设计上就是错的。
+
+---
+
+## 五、镜像与推送
+
+### 16. 镜像规则把 push 也劫持了
+
+**现象**：镜像通道下 `git clone` 正常，`git push` 却报：
+
+```
+remote: Repository not found.
+```
+
+**根因**：`insteadOf` 对 **fetch 与 push 同时生效**。镜像通道写的是：
+
+```ini
+[url "https://ghproxy.net/https://github.com/"]
+	insteadOf = https://github.com/
+	insteadOf = git@github.com:
+```
+
+于是 `git push` 的地址也被改写成 `https://ghproxy.net/https://github.com/owner/repo.git`。
+镜像只提供读转发，收到 push 请求一律拒绝——所以表现为「仓库不存在」，
+而不是「镜像不支持推送」这种更准确的提示。
+
+**验证**（`git remote get-url --push` 能看到改写结果）：
+
+```bash
+git remote get-url origin         # fetch 用的地址
+git remote get-url --push origin  # push 实际用的地址
+```
+
+改写前后：
+
+| 配置 | fetch | push |
+|---|---|---|
+| 只有 `insteadOf` | 镜像 | **镜像**（错） |
+| 加 `pushInsteadOf` | 镜像 | 真实 GitHub（对） |
+
+**解法**：镜像通道同时写两条 `pushInsteadOf` **恒等**规则——把 GitHub 地址映射回自己：
+
+```ini
+[url "https://github.com/"]
+	pushInsteadOf = https://github.com/
+[url "git@github.com:"]
+	pushInsteadOf = git@github.com:
+```
+
+git 选规则时 **pushInsteadOf 优先于 insteadOf**（且取最长匹配），于是：
+
+- fetch → 命中 `insteadOf` → 走镜像
+- push  → 命中 `pushInsteadOf` → 保持原地址 → 走真实 GitHub
+
+**两条都要写**：只写 `https` 那条，`git@github.com:` 形式的 push 仍会被劫持到镜像。
+
+**代价**：push 不再走镜像，需要能直连 GitHub（或走 `nsw use proxy`）。
+这是对的取舍——镜像本来就不支持推送。
+
+**顺带一个坑**：写完规则后 `git config --get-regexp` 输出的 key 名是**小写**
+（`pushinsteadof`），比对时别写成 `pushInsteadOf`，否则永远匹配不上。
+另外 `--get-all <key>` 返回的是**值**，不是 `key=value`。
+
+### 17. doctor 把 pushInsteadOf 误报成「协议降级」
+
+**现象**：加了 `pushInsteadOf` 之后，`nsw doctor` 报「存在把 HTTPS 改写成 SSH 的 insteadOf 规则」，
+而这条检查本来是查坑 1 的残留规则。
+
+**根因**：坑 1 的检查用正则 `^url\.git@github\.com:` 匹配 section 名，
+而 `pushInsteadOf` 的 section 名恰好也是 `url.git@github.com:` 开头——被误判。
+
+**解法**：正则精确到键名结尾，`^url\.git@github\.com:\.insteadof$`。
+

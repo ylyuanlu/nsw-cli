@@ -40,7 +40,9 @@ function Invoke-NswDoctor {
 
     # 3. HTTPS 被改写成 SSH：协议静默降级，直接绕过代理（坑 1）
     #    注意只能看 section 名（base 以 git@ 开头），不能看 insteadOf 的值
-    $sshRule = Invoke-NswGit config --global --name-only --get-regexp '^url\.git@github\.com:' | Select-Object -First 1
+    #    必须排除 pushInsteadOf：它的 section 名同样是 url.git@github.com: 开头，
+    #    但那条是坑 16 的产物（push 放行），不是协议降级，误报会让 doctor 永远红。
+    $sshRule = Invoke-NswGit config --global --name-only --get-regexp '^url\.git@github\.com:\.insteadof$' | Select-Object -First 1
     if ($sshRule) {
         Write-NswWarn '存在把 HTTPS 改写成 SSH 的 insteadOf 规则（会让 git 绕过一切代理）'
         $problems++
@@ -57,6 +59,16 @@ function Invoke-NswDoctor {
     } else {
         Write-NswWarn 'git 缺少传输调优参数，长连接可能 early EOF → 执行 nsw use default 补齐'
         $problems++
+    }
+
+    # 4.5 push 路径被镜像劫持：镜像不支持 push（坑 16）
+    # insteadOf 对 fetch 与 push 同时生效，缺了 pushInsteadOf 时
+    # git push 会被改写到镜像地址，表现为 "Repository not found"。
+    if (Test-NswGitPushHijacked) {
+        Write-NswWarn 'git push 会被镜像规则劫持（镜像不支持推送）→ 执行 nsw use mirror 重新下发'
+        $problems++
+    } else {
+        Write-NswOk 'git push 走真实 GitHub（镜像不支持推送，已放行 push 路径）'
     }
 
     # 5. 各工具「意图 vs 实际」漂移

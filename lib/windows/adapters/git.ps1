@@ -33,10 +33,17 @@ function Clear-NswGit {
 
 # I6：清理任意历史格式的 insteadOf 规则。
 # 不能用 --unset-regexp：git 2.39 对含 "/" 的 section 名匹配不可靠（坑 8）。
+# pushInsteadOf 也要清：它是坑 16 的产物，留着会挡住新规则。
 function Clear-NswGitUrlRules {
     $keys = Invoke-NswGit config --global --name-only --get-regexp '^url\..*\.insteadof$'
     if ($keys) {
         foreach ($k in $keys) {
+            Invoke-NswGit config --global --unset-all ($k -split ' ')[0] | Out-Null
+        }
+    }
+    $pushKeys = Invoke-NswGit config --global --name-only --get-regexp '^url\..*\.pushinsteadof$'
+    if ($pushKeys) {
+        foreach ($k in $pushKeys) {
             Invoke-NswGit config --global --unset-all ($k -split ' ')[0] | Out-Null
         }
     }
@@ -76,6 +83,14 @@ function Set-NswGitMirror {
     # I3：同一 base 的两条规则用 --add 累积为多值（拆成两个 section 会互相覆盖）
     Invoke-NswGit config --global --add "url.${base}.insteadOf" 'https://github.com/' | Out-Null
     Invoke-NswGit config --global --add "url.${base}.insteadOf" 'git@github.com:' | Out-Null
+    # 坑 16：镜像不支持 push，必须让 push 走真实 GitHub。
+    # pushInsteadOf 的优先级高于 insteadOf（git 选最长匹配，push 类规则先于 fetch 类），
+    # 所以这里用"恒等"映射把 GitHub 地址映射回自己：
+    #   fetch → insteadOf 命中 → 镜像
+    #   push  → pushInsteadOf 命中 → 原地址（真实 GitHub）
+    # 两条都要写：只写 https 那条，git@github.com: 形式的 push 仍会被劫持到镜像。
+    Invoke-NswGit config --global --add 'url.https://github.com/.pushInsteadOf' 'https://github.com/' | Out-Null
+    Invoke-NswGit config --global --add 'url.git@github.com:.pushInsteadOf' 'git@github.com:' | Out-Null
     Set-NswGitTuning
     return $true
 }
@@ -114,6 +129,27 @@ function Get-NswGitMirrorNameOf {
 function Test-NswGitHasMirrorRules {
     $key = Invoke-NswGit config --global --name-only --get-regexp '^url\..*\.insteadof$' | Select-Object -First 1
     return [bool]$key
+}
+
+# push 路径是否被镜像劫持（坑 16 的检测入口，doctor 用）
+# 判据：镜像规则存在，但没有匹配的 pushInsteadOf 恒等规则。
+# 缺了它，git push 会被改写到镜像地址，镜像不接受 push。
+#
+# 用 --get-regexp 取值再比对：git config --get-all <key> 返回的是**值**，
+# 不是 key=value，直接拿它跟 key 比会永远不匹配。
+# git 输出里的 key 名是小写（pushinsteadof），比对时也要用小写。
+function Test-NswGitPushHijacked {
+    if (-not (Test-NswGitHasMirrorRules)) { return $false }
+
+    $pairs = Invoke-NswGit config --global --get-regexp '^url\..*\.pushinsteadof$'
+    $wanted = @(
+        'url.https://github.com/.pushinsteadof https://github.com/',
+        'url.git@github.com:.pushinsteadof git@github.com:'
+    )
+    foreach ($w in $wanted) {
+        if (-not ($pairs -contains $w)) { return $true }
+    }
+    return $false
 }
 
 # 实际连通性验证（nsw test git）：按当前通道探测 git 的 smart-http 端点
