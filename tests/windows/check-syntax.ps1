@@ -14,6 +14,7 @@ $files = @(
     'lib/windows/ui.ps1',
     'lib/windows/config.ps1',
     'lib/windows/detect.ps1',
+    'lib/windows/route.ps1',
     'lib/windows/core.ps1',
     'lib/windows/bench.ps1',
     'lib/windows/doctor.ps1',

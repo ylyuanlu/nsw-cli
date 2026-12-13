@@ -31,6 +31,14 @@ setup() {
   export XDG_CONFIG_HOME="$HOME/.config"
   mkdir -p "$XDG_CONFIG_HOME"
 
+  # npm 的 user 级配置文件显式指向测试 HOME。
+  #
+  # npm 的 user 配置目录由「用户主目录」决定，不一定等于 $HOME：
+  # 在 WSL 里跑时，npm 可能是 Windows 侧的 npm.exe，它认的是 Windows 的
+  # USERPROFILE —— 于是 `npm config set` 会写进用户真实的 ~/.npmrc。
+  # 显式指定后，写与读都落在测试目录里。
+  export npm_config_userconfig="$HOME/.npmrc"
+
   export MOCKBIN="$BATS_TEST_TMPDIR/mockbin"
   mkdir -p "$MOCKBIN"
 

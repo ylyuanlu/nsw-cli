@@ -35,7 +35,7 @@ Describe '真实运行不依赖 mock 变量' {
         $r = Invoke-NswReal -Arguments @('bench')
         $r.Output | Should -Not -Match 'cannot be retrieved because it has not been set'
         $r.Output | Should -Not -Match 'NSWMockCurlResult'
-        $r.Output | Should -Match '候选通道'
+        $r.Output | Should -Match '候选路线'
     }
 
     It 'doctor 在无 mock 环境下正常输出' {
