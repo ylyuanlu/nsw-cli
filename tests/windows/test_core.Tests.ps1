@@ -19,20 +19,30 @@ Describe '通道校验' {
 }
 
 Describe 'Resolve-NswChannel' {
-    It 'auto 在代理存活时解析为 proxy' {
+    It 'auto 选实测最快的路线' {
+        # 代理 1 秒（最快）、直连 5 秒 → auto 选代理
         Set-NswMockProxyUp -Port 51081
-        Resolve-NswChannel -Channel 'auto' | Should -Be 'proxy'
+        Set-NswMockRouteSpeed -Map @{
+            'https://github.com/*' = '200 279132 5.0 0'
+            'proxy'               = '200 279132 1.0 0'
+        }
+        Invoke-NswRouteMeasure -Family @('github') | Out-Null
+
+        Resolve-NswChannel -Channel 'auto' -Tool 'git' | Should -Be 'proxy'
+        Clear-NswMockRouteSpeed
     }
 
-    It 'auto 在代理不可用时降级为 mirror（I5）' {
+    It 'auto 在代理不可用时降级为实测选出的路线（I5）' {
         Set-NswMockProxyDown -Port 51081
-        Resolve-NswChannel -Channel 'auto' | Should -Be 'mirror'
-    }
+        # 重新实测：代理不可用时不在候选里
+        Invoke-NswRouteMeasure -Family @('github') | Out-Null
 
+        Resolve-NswChannel -Channel 'auto' -Tool 'git' | Should -Be 'mirror'
+    }
     It '非 auto 通道原样返回' {
         Set-NswMockProxyDown -Port 51081
-        Resolve-NswChannel -Channel 'mirror' | Should -Be 'mirror'
-        Resolve-NswChannel -Channel 'off' | Should -Be 'off'
+        Resolve-NswChannel -Channel 'mirror' -Tool 'git' | Should -Be 'mirror'
+        Resolve-NswChannel -Channel 'off' -Tool 'git' | Should -Be 'off'
     }
 }
 
@@ -49,15 +59,23 @@ Describe '工具家族映射' {
 }
 
 Describe 'use default' {
-    It '按出厂策略下发：git 镜像 / npm 直连 / pip 镜像' {
-        Set-NswMockProxyUp -Port 51081
+    It '按出厂策略下发：git 实测择优 / npm 直连 / pip 实测择优' {
+        Set-NswMockProxyDown -Port 51081
+        # 直连慢、镜像快 → 落到镜像上
+        Set-NswMockRouteSpeed -Map @{
+            'https://github.com/*'             = '200 279132 5.0 0'
+            '*ghproxy.imciel.com/*'           = '200 279132 1.0 0'
+            'https://pypi.org/simple/*'       = '200 538021 5.0 0'
+            '*pypi.tuna.tsinghua.edu.cn/*'    = '200 391865 1.0 0'
+        }
+
         Invoke-NswUse -Rest @('default') | Should -Be 0
 
         # git 落镜像改写规则，且不含 http.proxy
         # 正则要精确到 .insteadof 结尾：写成 'insteadof' 会连 pushInsteadOf 一起匹配
         $rules = Invoke-NswGit config --global --get-regexp '^url\..*\.insteadof$'
         $rules | Should -Not -BeNullOrEmpty
-        $rules | Should -Match 'https://ghproxy\.net/https://github\.com/'
+        ($rules -join ' ') | Should -Match 'ghproxy\.imciel\.com'
         (Invoke-NswGit config --global --get http.proxy) | Should -BeNullOrEmpty
 
         # npm 回 off
@@ -65,6 +83,8 @@ Describe 'use default' {
 
         # pip 回镜像
         (Invoke-NswPip config --user get global.index-url) | Should -Be 'https://pypi.tuna.tsinghua.edu.cn/simple'
+
+        Clear-NswMockRouteSpeed
     }
 
     It 'git 镜像规则用 --add 累积成两条多值（I3）' {
@@ -118,25 +138,34 @@ Describe 'use proxy' {
 
 Describe 'status' {
     It '同时反映意图与实际通道' {
-        Set-NswMockProxyUp -Port 51081
+        Set-NswMockProxyDown -Port 51081
+        Set-NswMockRouteSpeed -Map @{
+            'https://github.com/*'          = '200 279132 5.0 0'
+            '*ghproxy.imciel.com/*'        = '200 279132 1.0 0'
+            'https://pypi.org/simple/*'    = '200 538021 5.0 0'
+            '*pypi.tuna.tsinghua.edu.cn/*' = '200 391865 1.0 0'
+        }
         Invoke-NswUse -Rest @('default') | Should -Be 0
 
         $out = (Invoke-NswStatus 6>&1 | Out-String)
         $out | Should -Match 'git\s+mirror'
         $out | Should -Match 'npm\s+off'
         $out | Should -Match 'pip\s+mirror'
+        # auto 通道标出「实测择优」
+        $out | Should -Match 'auto（实测择优）'
+
+        Clear-NswMockRouteSpeed
     }
 
     It '代理被关掉后不再把 proxy 报成可用（标注 proxy!）' {
         Set-NswMockProxyUp -Port 51081
-        Invoke-NswUse -Rest @('auto') | Should -Be 0
+        Invoke-NswUse -Rest @('proxy') | Should -Be 0
 
         # 代理客户端退出：端口不再监听，但 gitconfig 里仍写着 proxy
         Set-NswMockProxyDown -Port 51081
         $out = (Invoke-NswStatus 6>&1 | Out-String)
         $out | Should -Match 'proxy!'
         $out | Should -Match '端口无响应'
-        $out | Should -Match 'auto→mirror'
     }
 }
 
@@ -160,20 +189,22 @@ Describe 'doctor' {
 }
 
 Describe 'bench' {
-    It '在部分通道不可用时返回 0（代理关闭属正常状态）' {
+    It '在部分路线不可用时返回 0（代理关闭属正常状态）' {
         Set-NswMockProxyDown -Port 51081
-        Set-NswMockCurlResult -Result '200 0.120000'
+        Set-NswMockRouteSpeed -Map @{ 'https://github.com/*' = '200 279132 1.0 0' }
 
         $out = (Invoke-NswBench 6>&1 | Out-String)
-        $out | Should -Match '3/4 个通道可用'
+        $out | Should -Match '条路线可用'
+        Clear-NswMockRouteSpeed
     }
 
-    It '在所有通道都不可用时返回 1' {
+    It '在所有路线都不可用时返回 1' {
         Set-NswMockProxyDown -Port 51081
-        Set-NswMockCurlResult -Result '000 0.000000'
+        Set-NswMockRouteSpeed -Map @{ '*' = '000 0 10 28' }
 
         $out = (Invoke-NswBench 6>&1 | Out-String)
         $out | Should -Match '全部不可用'
+        Clear-NswMockRouteSpeed
     }
 }
 

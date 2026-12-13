@@ -92,9 +92,13 @@ load helpers
   [ -z "$output" ]
 }
 
-@test "auto falls back to mirror when proxy is unavailable" {
-  # 代理不可用时 auto 自动降级到镜像（I5 坑 4）
+@test "auto falls back to a working route when proxy is unavailable" {
+  # 代理不可用时 auto 自动降级（I5 坑 4）
   proxy_down 51081
+  curl_speed_mock \
+    'https://github.com/*|200|279132|5.0|0' \
+    '*ghproxy.imciel.com/*|200|279132|1.0|0'
+
   nsw_run use auto git
   [ "$status" -eq 0 ]
 
@@ -103,11 +107,17 @@ load helpers
 
   run git config --global --get-regexp '^url\..*\.insteadof$'
   [ "$status" -eq 0 ]
+  [[ "$output" == *"ghproxy.imciel.com"* ]]
 }
 
-@test "auto picks proxy over mirror when proxy is available" {
-  # 代理可用时 auto 选择代理而非镜像
+@test "auto picks proxy when it is the fastest measured route" {
+  # 代理实测最快时 auto 选代理（代理也是一条真实可走的路）
   proxy_up 51081
+  curl_speed_mock \
+    'https://github.com/*|200|279132|5.0|0' \
+    '*ghproxy.imciel.com/*|200|279132|3.0|0' \
+    'proxy|200|279132|1.0|0'
+
   nsw_run use auto git
   [ "$status" -eq 0 ]
 
@@ -192,6 +202,12 @@ load helpers
 @test "doctor passes when push is not hijacked" {
   # 正常镜像配置下 doctor 不该报 push 问题
   proxy_up 51081
+  curl_speed_mock \
+    'https://github.com/*|200|279132|5.0|0' \
+    '*ghproxy.imciel.com/*|200|279132|1.0|0' \
+    'https://pypi.org/simple/*|200|538021|5.0|0' \
+    '*pypi.tuna.tsinghua.edu.cn/*|200|391865|1.0|0'
+
   nsw_run use default
   [ "$status" -eq 0 ]
 

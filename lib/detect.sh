@@ -110,3 +110,4 @@ nsw_http_probe() {
   [ -n "$out" ] || out="000 0.000"
   printf '%s\n' "$out"
 }
+

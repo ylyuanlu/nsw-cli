@@ -527,3 +527,131 @@ export GIT_CONFIG_SYSTEM=/dev/null
 git config --global --get-regexp '^url\.'
 ```
 
+### 23. Windows 上 pip 的用户配置会写到当前工作目录
+
+**现象**：跑完 Windows 测试后，仓库根多出一个 `pip/pip.ini`。
+
+**根因**：pip 的用户配置目录由 `APPDATA` 决定。没重定向 `APPDATA` 时，
+pip 会退回到**相对路径** `.\pip\pip.ini` —— 也就是当前工作目录。
+测试夹具只重定向了 `HOME` / `USERPROFILE` / `XDG_CONFIG_HOME`，漏了 `APPDATA`。
+
+**解法**：夹具里把 `APPDATA` 与 `LOCALAPPDATA` 一并指向临时目录
+（见 `tests/windows/helpers.ps1`）。
+
+**顺带**：bash 侧没有这个问题（pip 在 Linux 上的用户配置目录是 `~/.config/pip/`，
+由 `HOME` 决定，已经被夹具重定向了）。
+
+### 24. Pester 的 `BeforeAll` 写在 dot-source 的文件里 = 从未执行
+
+**现象**：Windows 侧测试跑完后，**用户真实的 `~/.npmrc` 被删了**，
+里面的代理设置也没了。git 的全局配置同样受影响。
+
+**根因**：Pester 5 只在「发现阶段」扫描**测试文件本身**的 `BeforeAll` / `AfterAll`。
+被 dot-source 进来的文件里的同名块**根本不会被注册**：
+
+```powershell
+# tests/windows/helpers.ps1
+BeforeAll {
+    $env:HOME = $script:NSWTestHome        # ← 从未执行
+    $env:GIT_CONFIG_GLOBAL = ...
+}
+
+# tests/windows/test_core.Tests.ps1
+BeforeAll {
+    . (Join-Path $PSScriptRoot 'helpers.ps1')   # ← dot-source 本身执行了
+}
+```
+
+于是隔离环境**从未生效**：测试直接写用户的真实 `~/.gitconfig` 与 `~/.npmrc`。
+git 那边有 `Clear-NswGit` 兜底（切换时先清干净），所以看不出问题；
+npm 那边 `npm config delete` 会**把键从所有层级里删掉**，
+于是用户真实的 `~/.npmrc` 被清空并删除。
+
+**解法**：隔离环境放在 `helpers.ps1` 的**顶层**（dot-source 时立即执行）。
+
+顶层代码在 dot-source 的那一刻执行，也就是在「发现阶段」——
+此时改环境变量对随后运行的用例同样有效。
+清理则放在 `tests/windows/run-tests.ps1` 里（测试进程内部删不掉：
+`PowerShell.Exiting` 事件在 `Invoke-Pester` 期间不触发）。
+
+**顺带**：临时 HOME 的路径要**按进程固定**（`nsw-test-$PID`）。
+每个测试文件都会 dot-source 一次 `helpers.ps1`，按文件新建就会留下一堆目录。
+
+### 25. npm 的三层配置：`delete` 会动到所有层级
+
+**现象**：`npm config delete proxy` 之后，用户项目目录里的 `.npmrc` 也少了键。
+
+**根因**：npm 有三层配置，**读取时合并、越靠前优先级越高**：
+
+| 层级 | 位置 |
+|---|---|
+| project | `<npm local prefix>/.npmrc` |
+| user | `%USERPROFILE%/.npmrc` |
+| global | `<prefix>/etc/npmrc` |
+
+`npm config set`（不带 `--location`）只写 user 级，
+但 `npm config delete`（同样不带 `--location`）会把键**从所有层级里删掉**。
+
+而 npm 的 local prefix 是**从当前目录往上找** `package.json` / `node_modules` 得到的，
+找不到就退回 home 目录 —— 于是「在仓库里跑 npm」的 project 级往往就是
+用户主目录下的 `.npmrc`。
+
+**解法**：夹具里两道防线（见 `tests/windows/helpers.ps1`）：
+
+1. `npm_config_userconfig` 显式指定 user 级文件 → 写/读都不落到用户主目录
+2. 把工作目录切到临时 HOME → local prefix 落在临时目录里，project 级也落在临时目录
+
+**顺带**：bash 侧没有这个问题 —— npm 在 Linux 上的 user 配置目录是 `~/.npmrc`，
+由 `HOME` 决定，已经被夹具重定向了；而 bash 侧的夹具不会删用户主目录下的文件
+（npm 装在 WSL 里，`~` 是 Linux 的 home，不是 Windows 的）。
+
+---
+
+## 九、选路
+
+### 26. 按清单顺序选镜像 = 把用户从 282 KB/s 送到 25 KB/s
+
+**现象**：`nsw use default` 之后 git 明显变慢。用户反馈「本来直连 github.com 还不错」。
+
+**根因**：旧实现按 `mirrors.conf` 里的优先级选镜像。那份清单是**某一天的静态快照**，
+而镜像的可用性与速度随时间与网络剧烈变化。同一台机器上相隔 20 分钟的两次实测：
+
+| 候选 | 上午实测 | 下午实测 |
+|---|---|---|
+| 直连 github.com | 282–300 KB/s | **12 KB/s**（10 秒都没传完） |
+| ghproxy.imciel.com | 147–172 KB/s | **206 KB/s** |
+| ghproxy.net（清单第一顺位） | 25–31 KB/s | **超时** |
+| gh-proxy.com | 19–44 KB/s | 6.8 KB/s（被掐断） |
+
+清单第一顺位 `ghproxy.net` 实测只有 25 KB/s —— 按清单顺序选，
+就是**主动**把用户从 282 KB/s 送到 25 KB/s。工具成了负优化。
+
+**更早的版本还犯过一个相反的错误**：把「官方源直连最快」写成常量。
+那也是某一天的结论。同一台机器上，npm 官方源一会儿 1.59 MB/s、一会儿 42 KB/s，
+而 npmmirror 一会儿 182 KB/s、一会儿 662 KB/s。**写死的结论和写死的顺序一样不可靠。**
+
+**解法**：选路由**当下这一次实测**决定（`lib/route.sh` / `lib/windows/route.ps1`）。
+
+三个关键点：
+
+1. **直连也是候选**。实测里直连常常快过所有镜像，选中直连就**什么都不写** ——
+   工具保持原生行为，既最快也不会因镜像/代理变动而失效。
+2. **并发探测**。串行要等每个候选各超时一次（10s × 5 ≈ 50s），
+   并发后总耗时 ≈ 最慢的那一个。
+3. **测「传了多少字节」而不是「首包多快」**。首包快不代表传得快：
+   实测 `gh-proxy.com` 首包 0.85s 看着不错，20s 只传回 95KB 就被掐断。
+
+**完整性用 curl 退出码判定，不用字节数**：
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 完整传完 |
+| 18 | 部分文件（连接被中途掐断） |
+| 28 | 超时（我们自己掐的，说明它慢） |
+
+光看 HTTP 200 会把「掐断后只传了 1/3」当成可用。
+也不能用「字节数 == 参考值」：pypi 的索引页内容因镜像而异
+（tuna 391KB vs 直连 538KB），按字节数卡会误杀好镜像。
+
+**顺带**：同速度下**完整传完的优先**。传不完的路线克隆大仓库会 `early EOF`，
+「慢一点但能传完」比「快但会断」更可用。

@@ -39,6 +39,7 @@ nsw_ini_get() {
 nsw_config_tool()   { nsw_ini_get "$(nsw_config_source)" tools "$1"; }
 nsw_config_global() { nsw_ini_get "$(nsw_config_source)" global "$1"; }
 nsw_config_proxy()  { nsw_ini_get "$(nsw_config_source)" proxy "$1"; }
+nsw_config_route()  { nsw_ini_get "$(nsw_config_source)" route "$1"; }
 
 # 出厂默认：与 config/nsw.conf 一致，配置文件整个缺失时兜底
 nsw_tool_default() {
@@ -127,6 +128,46 @@ nsw_mirror_lines() {
 }
 
 nsw_mirror_names() { nsw_mirror_lines "$1" | cut -d'|' -f1; }
+
+# 探测载荷路径: nsw_mirror_probe_path <family>
+# 来自 mirrors.conf 的 [probe] 段，用于测速（见 lib/route.sh）
+nsw_mirror_probe_path() {
+  awk -v fam="$1" '
+    /^[[:space:]]*\[/ {
+      s = $0; gsub(/^[[:space:]]*\[/, "", s); gsub(/\][[:space:]]*$/, "", s)
+      insec = (s == "probe"); next
+    }
+    !insec { next }
+    /^[[:space:]]*#/ { next }
+    index($0, "|") == 0 { next }
+    {
+      n = split($0, f, "|")
+      if (n < 2) next
+      for (i = 1; i <= n; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", f[i])
+      if (f[1] != fam) next
+      print f[2]; exit
+    }' "$NSW_MIRRORS_FILE" 2>/dev/null
+}
+
+# 探测载荷的参考字节数: nsw_mirror_probe_size <family>
+# 直连下载该路径应有的字节数。镜像返回明显更少 → 连接被掐断 → 不可用。
+nsw_mirror_probe_size() {
+  awk -v fam="$1" '
+    /^[[:space:]]*\[/ {
+      s = $0; gsub(/^[[:space:]]*\[/, "", s); gsub(/\][[:space:]]*$/, "", s)
+      insec = (s == "probe"); next
+    }
+    !insec { next }
+    /^[[:space:]]*#/ { next }
+    index($0, "|") == 0 { next }
+    {
+      n = split($0, f, "|")
+      if (n < 3) next
+      for (i = 1; i <= n; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", f[i])
+      if (f[1] != fam) next
+      print f[3]; exit
+    }' "$NSW_MIRRORS_FILE" 2>/dev/null
+}
 
 nsw_mirror_base() {
   local fam=$1 name=$2 base

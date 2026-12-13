@@ -16,9 +16,55 @@
   - `nc` 在 Linux 上降为可选依赖（缺失时安装器只提示，不阻断）
   - 新增 `tests/test_linux_platform.bats`（8 个 Linux 专有用例），bats 用例总数 36 → 44
   - CI 新增 `linux` 档（ubuntu-22.04 / ubuntu-24.04），跑 shellcheck + bats
+- **选路改为「实测择优」**（本工具存在的主要理由，此前最大的缺口）：
+  `nsw use default` / `use auto` / `use mirror` / `nsw clone` 改为**当场测速再选**，
+  不再按 `mirrors.conf` 的清单顺序写死一条路。
+  - 清单里的优先级只是某一天的静态快照。同一台机器上相隔 20 分钟的两次实测可以完全相反：
+    直连从 282 KB/s 掉到 12 KB/s（10 秒都没传完），清单第一顺位的 `ghproxy.net`
+    从 25 KB/s 变成超时 —— 按清单顺序选就是把用户从 300 KB/s 送到 25 KB/s，工具成了负优化
+  - **直连也是候选**：实测里直连常常快过所有镜像，选中直连就**什么都不写**，
+    工具保持原生行为（最稳，也不会因镜像/代理变动而失效）
+  - **并发探测**：串行要等每个候选各超时一次（10s × 5 ≈ 50s），并发后总耗时 ≈ 最慢的那个
+  - 测速判据：固定窗口内传了多少字节（字节/秒），而不是首包时间
+    ——首包快不代表传得快（实测 gh-proxy.com 首包 0.85s，20s 只传回 95KB 就被掐断）
+  - 完整性用 **curl 退出码**判定（0=传完 / 18=被掐断 / 28=超时），
+    不用字节数：pypi 索引页内容因镜像而异（tuna 391KB vs 直连 538KB），按字节数卡会误杀好镜像
+  - 同速度下**完整传完的优先**：传不完的路线克隆大仓库会 `early EOF`
+  - 新增 `lib/route.sh`（bash）与 `lib/windows/route.ps1`（PowerShell）：
+    选路层，两端语义一致
+  - `config/mirrors.conf` 新增 `[probe]` 段：各家族的测速载荷路径与参考字节数
+  - `nsw bench` 改为输出**实测速度**并按快慢排序，标出最快的那条
+    （旧版只探测「能不能通」，全部返回 200 时用户无从判断该选哪个）
+  - `nsw bench` 新增家族参数：`nsw bench github|npm|pypi`（默认 github）
+  - `nsw status` 的意图列改为 `auto（实测择优）`，说明里给出 `nsw bench` 的提示
+  - 新增 `tests/test_route.bats`（12 个用例）与 `tests/windows/test_route.Tests.ps1`（12 个用例），
+    锁定「按实测速度选」而非「按清单顺序选」
+  - 出厂策略：`git` 与 `pip` 改为 `auto`（实测择优），`npm` 保持 `off`
+    —— npm 的结论与另两个工具相反（官方源没被墙，直连最快），且镜像源可用性差异大，
+    固定成一种不如让用户自己 `nsw use mirror npmmirror` 切换
 
 ### 修复
 
+- **Windows 侧测试从未真正隔离用户环境**（坑 24）：`BeforeAll` 写在被 dot-source 的
+  `tests/windows/helpers.ps1` 里时，Pester 5 **根本不会执行它**
+  （Pester 只在「发现阶段」扫描测试文件自身的 `BeforeAll` / `AfterAll`）。
+  于是隔离环境从未生效，测试直接写用户真实的 `~/.gitconfig` 与 `~/.npmrc` ——
+  实测跑完一轮 Pester 后，用户真实的 `~/.npmrc` 被删了。
+  现在隔离环境放在 `helpers.ps1` 的顶层（dot-source 时立即执行），
+  临时 HOME 按进程固定并在 `run-tests.ps1` 结束时清理
+- **npm 的三层配置会互相牵连**（坑 25）：`npm config delete`（不带 `--location`）
+  会把键**从所有层级里删掉**，而 npm 的 project 级 `.npmrc` 是从当前目录往上找
+  `package.json` 得到的，在仓库里跑就可能落到用户主目录。
+  夹具现在显式指定 `npm_config_userconfig` 并把工作目录切到临时 HOME
+- **Windows 上 pip 的用户配置会写到当前工作目录**（坑 23）：
+  没重定向 `APPDATA` 时，pip 会退回到相对路径 `.\pip\pip.ini`（写进仓库根）。
+  夹具现在一并重定向 `APPDATA` 与 `LOCALAPPDATA`
+- **`nsw use default` 可能让工具变慢**（本工程存在的理由，此前没做到）：
+  旧实现按 `mirrors.conf` 的清单顺序选镜像，而清单里的优先级只是某一天的静态快照。
+  实测（2026-12-13）清单第一顺位的 `ghproxy.net` 只有 25 KB/s，
+  而同机实测的 `ghproxy.imciel.com` 有 172 KB/s、直连有 282 KB/s ——
+  「按清单顺序选」把用户从 282 KB/s 送到 25 KB/s，工具成了负优化。
+  现在改为实测择优（详见上方「选路改为实测择优」）
 - **镜像通道不再劫持 `git push`**（坑 16，最严重的一个）：`insteadOf` 对 fetch 与 push 同时生效，
   而镜像只提供读转发、不接受 push——旧实现下 `git push` 会被改写到镜像地址，报 `Repository not found`。
   现在镜像通道同时写两条 `pushInsteadOf` 恒等规则：fetch 走镜像，push 走真实 GitHub。
@@ -39,6 +85,10 @@
 
 ### 变更
 
+- **选路语义**：`auto` 从「代理活着就用代理，否则用清单第一的镜像」改为
+  「当场测速，在直连与各镜像里挑最快的一条」；
+  `mirror` 通道（不指定镜像名时）同样改为实测挑最快的那个。
+  `nsw clone` 也是一次性实测择优，代理在其中作为候选参与比较
 - **输出层整体重做**：统一「横幅 → 小节 → 条目」结构，缩进只有 2 / 4 两级，
   颜色只用来表达状态（✓ 通过 ✗ 失败 ⚠ 警告 ○ 计划中 · 说明）。
   安装器、卸载器、`status` / `use` / `clone` / `test` / `bench` / `doctor` 全部改版，

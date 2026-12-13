@@ -23,7 +23,9 @@ Linux 上没有 PAC 这一层，但问题一样存在：桌面环境的系统代
 ## 特性
 
 - **端口自动发现**：从系统代理设置中实时解析代理端口，代理重启、换节点后无需手动改配置
-- **按工具差异化**：`git` 常驻镜像、`npm` 直连、`pip` 走镜像 —— 三者结论不同，实测支撑见下文
+- **按实测择优**：`use default` 不是照着清单顺序写死一条路，而是**当场测速**再选 —— 同一台机器上，镜像的速度能差 10 倍以上，昨天的最快今天可能已经是最慢
+- **直连也是候选**：实测里直连常常比所有镜像都快，选中直连就**什么都不写**，工具保持原生行为
+- **按工具差异化**：`git` / `npm` / `pip` 各测各的家族，三者结论不同，实测支撑见下文
 - **配置里不放易失的东西**：镜像在互联网上，和你的网络同生共死；本地代理进程会随时消失，所以只在 `nsw use proxy` / `nsw clone` 时启用
 - **配置可诊断**：`doctor` 检查残留规则与失效代理，`test` 用真实请求验证是否生效
 - **不引入运行时**：纯脚本，不用守护进程、不包装 `git`，只用系统自带的 `git` / `curl`（`nc` 缺失时退回 bash 内建探测）
@@ -126,19 +128,19 @@ Linux 上没有 macOS 那样唯一的「系统代理」入口——同一台机�
 
 ```bash
 nsw status                  # 系统代理状态 + 各工具当前通道
-nsw use default             # 按出厂策略重新下发（git 镜像 / npm 直连 / pip 镜像）
+nsw use default             # 按出厂策略重新下发（每个工具当场测速择优）
 nsw use proxy               # 点点开着、要全速时手动切到代理
-nsw use mirror              # 全部工具强制走镜像
+nsw use mirror              # 全部工具强制走镜像（也按实测挑最快的那条）
 nsw use off                 # 全部工具直连（清空所有代理与镜像配置）
 nsw use off npm             # 只切某一个工具
 nsw use mirror gh-proxy.com # 指定镜像
-nsw clone <url> [参数]       # 一次性自动选路：代理可用走代理，否则镜像（不看配置）
-nsw bench                   # 探测各候选通道此刻是否可用
+nsw clone <url> [参数]       # 一次性自动选路：实测后取最快的一条（不看配置）
+nsw bench [github|npm|pypi]  # 实测各候选路线此刻的速度并排序
 nsw doctor                  # 检查配置冲突与残留
 nsw test git                # 用真实请求验证某个工具是否生效
 ```
 
-日常只需要记住一条：**默认不用管**。镜像常驻，点点开着或关掉都不影响命令可用性；想要 1 MB/s 而不是 200 KB/s 时，用 `nsw use proxy` 或 `nsw clone`。
+日常只需要记住一条：**默认不用管**。`use default` 会自己测速择优；想要 1 MB/s 而不是 200 KB/s 时，用 `nsw use proxy` 或 `nsw clone`。
 
 ### 输出长什么样
 
@@ -155,12 +157,13 @@ nsw test git                # 用真实请求验证某个工具是否生效
   工具
     工具     当前通道       生效方式
     ────────────────────────────────────────────────────────
-    git      off            直连 [mirror]
-    npm      proxy!         npm config proxy 端口无响应 [off]
-    pip      off            直连 [mirror]
+    git      mirror         镜像 ghproxy.imciel.com [auto（实测择优）]
+    npm      off            直连 [off]
+    pip      mirror         镜像 tuna [auto（实测择优）]
 
   说明
     · 系统代理只管浏览器：命令行工具不读 PAC，必须显式配置——这正是 nsw 的作用。
+    · auto = 每次下发都实测直连与各镜像，取当下最快的；想看实测结果用 nsw bench。
 ```
 
 | 符号 | 含义 |
@@ -184,10 +187,52 @@ nsw test git                # 用真实请求验证某个工具是否生效
 | 通道 | 行为 |
 |---|---|
 | `default` | 每个工具各自的出厂策略（见下表） |
-| `auto` | **下发时**一次性解析：代理可用则写代理，否则写镜像。它不会在 git 运行时切换，代理退出后仍需重新下发 |
+| `auto` | **下发时**当场测速：在「直连 / 各镜像」里挑当下最快的一条。选直连就什么都不写 |
 | `proxy` | 强制代理；**探测不到代理时不写任何代理配置**，避免必然失败的连接 |
-| `mirror` | 强制镜像 |
+| `mirror` | 强制镜像（不指定镜像名时，实测挑当前最快的那个） |
 | `off` | 直连，清空全部配置 |
+
+## 选路靠实测，不靠清单顺序
+
+这是本工具存在的主要理由。
+
+镜像的可用性与速度**随时间与网络变化**。同一台机器上，两次实测（相隔 20 分钟）的结果可以完全相反：
+
+| 候选 | 第一次实测 | 第二次实测 |
+|---|---|---|
+| 直连 github.com | 282–300 KB/s | **12 KB/s**（10 秒都没传完） |
+| ghproxy.imciel.com | 147–172 KB/s | **206 KB/s** |
+| ghproxy.net | 25–31 KB/s | **超时** |
+| gh-proxy.com | 19–44 KB/s | 6.8 KB/s（被掐断） |
+
+注意 `ghproxy.net` 在清单里是**第一顺位**。按清单顺序选，就是把用户从 300 KB/s 送到 25 KB/s —— 工具成了负优化。
+
+所以 `nsw use default` 的流程是：
+
+1. 列出候选：直连 + 该家族清单里的每个镜像
+2. **并发**测速（总耗时 ≈ 最慢的那个候选，而不是各候选超时之和）
+3. 按实测速度排序，选最快的；同速度下完整传完的优先（传不完的克隆大仓库会 `early EOF`）
+4. 选直连 → **什么都不写**（工具保持原生行为）；选镜像 → 写镜像规则
+
+想看每次的实测结果：
+
+```
+  nsw 0.3.0  候选路线实测（github）
+
+  源
+    源                       速度 KB/s  大小
+    ────────────────────────────────────────────────────────
+    ghproxy.imciel.com          165.3    273
+    ghproxy.net                  38.8    273
+    gh-proxy.com                  8.8     88  超时
+    ghfast.top               超时
+    直连                     超时
+    代理                     ✗ 未运行
+
+    ✓ 最快：ghproxy.imciel.com（165 KB/s）
+    ⚠ 3/6 条路线可用
+    · nsw use default 会按这个实测结果选路（而不是按 mirrors.conf 的顺序）
+```
 
 ## 按工具差异化
 
@@ -229,10 +274,15 @@ git remote get-url --push origin  # push 用的地址（GitHub）
 
 ```ini
 [tools]
-git  = mirror    # 确定性优先；全速请用 nsw clone
-npm  = off       # 官方源直连最快
-pip  = mirror    # 清华源比官方源快 5 倍
+git  = auto       # 实测择优：直连最快就什么都不写（git 保持原生）
+npm  = off        # 官方源直连最快（1.59MB/s），走代理反而慢 7 倍
+pip  = auto       # 实测择优：官方源与清华镜像谁快用谁
 ```
+
+`npm` 为什么固定直连、不参与择优？因为它的结论与另外两个工具相反（官方源没被墙，直连最快），
+而且 npm 的镜像源（`registry.npmmirror.com`）与官方源的可用性差异很大，
+固定成一种不如让用户自己 `nsw use mirror npmmirror` 切换。`git` 与 `pip` 的镜像/直连差异
+随网络环境剧烈波动，所以交给实测。
 
 ## 配置
 
@@ -240,21 +290,28 @@ pip  = mirror    # 清华源比官方源快 5 倍
 
 ```ini
 [global]
-fallback = mirror        # auto 时代理不可用的降级方向
+fallback = mirror        # auto 实测全灭时的降级方向
 mirror   = ghproxy.net   # mirror 通道默认使用的镜像，可省略
 
 [tools]
-git  = mirror
+git  = auto
 npm  = off
-pip  = mirror
+pip  = auto
 
 [proxy]
 probe_timeout = 20       # 探测超时（秒），镜像首包可能就要十几秒
+
+[route]
+probe_timeout = 10       # 测速窗口（秒）。并发探测，总耗时 ≈ 最慢的那个候选
 ```
 
-镜像清单在 [`config/mirrors.conf`](config/mirrors.conf)，按优先级排列，每条带实测日期。`mirror` 通道取清单第一条，不会自动换下一个 —— 切换前用 `nsw bench` 确认哪条可用。
+镜像清单在 [`config/mirrors.conf`](config/mirrors.conf)，按优先级排列，每条带实测日期。
+清单里的优先级**只决定清单内的排序，不决定选谁** —— 真正选谁由实测速度决定。
+想知道此刻谁最快，跑 `nsw bench`；想固定用某一条，`nsw use mirror <名字>`。
 
-注意 `bench` 只验证 `info/refs` 是否可达，不能保证大仓库能完整传完；克隆中途报 `early EOF` 或 `429` 时，换清单里的下一条即可。
+`bench` 测的是「固定窗口内传了多少字节」，所以它反映的是真实体感速度，
+而不只是「能不能连通」。注意 `bench` 的窗口是 10 秒：窗口内没传完的路线会被标成
+`超时` 或 `中途被掐断`，克隆大仓库时这类路线容易 `early EOF`。
 
 ## 故障排查
 
@@ -267,7 +324,8 @@ probe_timeout = 20       # 探测超时（秒），镜像首包可能就要十�
 | `git clone` 报 `early EOF` | `nsw use default` 会补齐 `http.maxRequests=1` 等传输参数 |
 | 输入 HTTPS 却走了 SSH | 历史遗留的 `insteadOf` 规则把协议改写了，`nsw use default` 会清理 |
 | `git push` 报 `Repository not found` | 镜像不支持推送，旧配置的 `insteadOf` 把 push 地址也劫持到了镜像。`nsw use mirror` 重新下发即可（会补上 `pushInsteadOf`，让 push 走真实 GitHub） |
-| 镜像 429 | 镜像限流，隔一会儿再试或换 `mirrors.conf` 里的下一条 |
+| 镜像 429 | 镜像限流，隔一会儿再试；`nsw bench` 看现在哪条最快 |
+| 选了某条镜像后变慢了 | 那条镜像此刻就是慢的。`nsw use default` 会重新实测择优 |
 | Linux 上 `status` 显示「系统代理 未开启」 | 代理客户端没开系统代理，或它只设了环境变量 —— `env | grep -i proxy` 确认；代理客户端开了但这里看不到，说明它既没写 `gsettings` 也没设环境变量 |
 | Linux 上代理端口对但探测不到 | 该端口只监听 IPv6 / 非回环地址时探测不到；`nsw status` 的「代理状态」一栏会显示实际用的端点 |
 | 想彻底还原 | `./uninstall.sh --restore`（macOS / Linux）/ `.\uninstall.ps1 --restore`（Windows） |
@@ -284,7 +342,7 @@ probe_timeout = 20       # 探测超时（秒），镜像首包可能就要十�
 # macOS: brew install bats-core shellcheck
 # Linux: sudo apt install shellcheck python3-pip
 #        bats 建议按 CI 的方式克隆 bats-core v1.14（发行版仓库里的版本偏旧）
-bats tests/          # 78 个用例
+bats tests/          # 91 个用例
 shellcheck -x bin/nsw install.sh uninstall.sh lib/*.sh lib/adapters/*.sh platform/*.sh
 ```
 
@@ -292,7 +350,7 @@ shellcheck -x bin/nsw install.sh uninstall.sh lib/*.sh lib/adapters/*.sh platfor
 
 ```powershell
 # 依赖：Install-Module Pester -MinimumVersion 5.0 -Force
-pwsh -NoProfile -File tests/windows/run-tests.ps1       # 81 个用例
+pwsh -NoProfile -File tests/windows/run-tests.ps1       # 94 个用例
 pwsh -NoProfile -File tests/windows/check-syntax.ps1    # PS 5.1 / 7 双版本语法检查
 ```
 
@@ -312,7 +370,8 @@ bin/nsw                   bash 入口（macOS / Linux）：参数解析、子命
 lib/core.sh               通道状态机、切换不变量
 lib/config.sh             配置与镜像清单解析
 lib/detect.sh             代理发现、端口与 HTTP 探测
-lib/bench.sh              候选通道可用性检测
+lib/route.sh              选路层：并发测速各候选路线，按实测速度择优
+lib/bench.sh              候选路线实测与排序
 lib/doctor.sh             配置冲突与残留检查
 lib/profile.sh            shell 启动文件探测（按登录 shell 选，不按平台写死）
 lib/ui.sh                 输出层：颜色 · 符号 · 显示宽度 · 列对齐
@@ -325,7 +384,7 @@ nsw.ps1                   Windows 入口
 nsw.cmd                   Windows 命令包装（见下）
 install.ps1               Windows 安装器
 uninstall.ps1             Windows 卸载器
-lib/windows/              Windows 核心层（config / detect / core / bench / doctor / ui）
+lib/windows/              Windows 核心层（config / detect / route / core / bench / doctor / ui）
 lib/windows/adapters/     Windows 各工具适配器
 tests/windows/            Pester 用例
 ```

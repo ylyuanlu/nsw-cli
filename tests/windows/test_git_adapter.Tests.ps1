@@ -13,9 +13,10 @@ BeforeAll {
 # 注意：Pester 5 不允许在根层级用 BeforeEach，必须放在 Describe 内部。
 Describe '镜像通道的 push 放行' {
     BeforeEach {
-        Invoke-NswGit config --global --remove-section 'url.https://ghproxy.net/https://github.com/' | Out-Null
-        Invoke-NswGit config --global --remove-section 'url.https://github.com/' | Out-Null
-        Invoke-NswGit config --global --remove-section 'url.git@github.com:' | Out-Null
+        # 清掉全部 url.* 规则：Pester 里 git 配置跨用例共享，
+        # 只清 ghproxy.net 的话，上一个用例留下的别的镜像规则会一起生效
+        # （git 对等长匹配的 insteadOf 只认一条）。
+        Clear-NswGit
     }
 
     It '镜像通道写入两条 insteadOf 规则' {

@@ -67,6 +67,7 @@ function Get-NswIniValue {
 function Get-NswConfigTool   { param([string]$Name) Get-NswIniValue -Path (Get-NswConfigSource) -Section 'tools' -Key $Name }
 function Get-NswConfigGlobal { param([string]$Name) Get-NswIniValue -Path (Get-NswConfigSource) -Section 'global' -Key $Name }
 function Get-NswConfigProxy  { param([string]$Name) Get-NswIniValue -Path (Get-NswConfigSource) -Section 'proxy' -Key $Name }
+function Get-NswConfigRoute  { param([string]$Name) Get-NswIniValue -Path (Get-NswConfigSource) -Section 'route' -Key $Name }
 
 # 出厂默认：唯一来源是仓库模板 config/nsw.conf，配置文件整个缺失时兜底
 function Get-NswToolDefault {
@@ -254,6 +255,61 @@ function Get-NswMirrorLines {
 function Get-NswMirrorNames {
     param([string]$Family)
     Get-NswMirrorLines -Family $Family | ForEach-Object { $_.Split('|')[0] }
+}
+
+# 探测载荷路径：Get-NswMirrorProbePath <family>
+# 来自 mirrors.conf 的 [probe] 段，用于测速（见 lib/windows/route.ps1）
+function Get-NswMirrorProbePath {
+    param([string]$Family)
+
+    if (-not (Test-Path -LiteralPath $script:NSW_MIRRORS_FILE)) { return '' }
+
+    $inSection = $false
+    foreach ($line in [System.IO.File]::ReadAllLines($script:NSW_MIRRORS_FILE)) {
+        $trimmed = $line.Trim()
+        if ($trimmed.StartsWith('[')) {
+            $section = $trimmed.TrimStart('[').TrimEnd(']').Trim()
+            $inSection = ($section -eq 'probe')
+            continue
+        }
+        if (-not $inSection) { continue }
+        if ($trimmed.StartsWith('#')) { continue }
+        if (-not $trimmed.Contains('|')) { continue }
+
+        $fields = $trimmed.Split('|') | ForEach-Object { $_.Trim() }
+        if ($fields.Count -lt 2) { continue }
+        if ($fields[0] -ne $Family) { continue }
+        return $fields[1]
+    }
+    return ''
+}
+
+# 探测载荷的参考字节数：Get-NswMirrorProbeSize <family>
+# 直连下载该路径应有的字节数。用作「小体积错误页」的判据：
+# 完整传完但体积远小于它 → 多半是错误页，判为不可用。
+function Get-NswMirrorProbeSize {
+    param([string]$Family)
+
+    if (-not (Test-Path -LiteralPath $script:NSW_MIRRORS_FILE)) { return '' }
+
+    $inSection = $false
+    foreach ($line in [System.IO.File]::ReadAllLines($script:NSW_MIRRORS_FILE)) {
+        $trimmed = $line.Trim()
+        if ($trimmed.StartsWith('[')) {
+            $section = $trimmed.TrimStart('[').TrimEnd(']').Trim()
+            $inSection = ($section -eq 'probe')
+            continue
+        }
+        if (-not $inSection) { continue }
+        if ($trimmed.StartsWith('#')) { continue }
+        if (-not $trimmed.Contains('|')) { continue }
+
+        $fields = $trimmed.Split('|') | ForEach-Object { $_.Trim() }
+        if ($fields.Count -lt 3) { continue }
+        if ($fields[0] -ne $Family) { continue }
+        return $fields[2]
+    }
+    return ''
 }
 
 function Get-NswMirrorBase {

@@ -189,3 +189,81 @@ printf '%s' '$result'
 EOF
   chmod +x "$MOCKBIN/curl"
 }
+
+# mock curl 的测速接口（nsw_route_measure 用）
+#
+# 参数：<URL 通配>|<http_code>|<字节数>|<耗时秒>|<退出码> ...
+#   第一段是 **完整通配模式**（用 case 的模式匹配，不是子串）：
+#   URL 匹配上则返回该条结果；没匹配上返回 000（不可达）。
+#   耗时越小 → 速度越快（速度 = 字节 / 耗时）。
+#
+#   第一段写成 "proxy" 特殊值 → 只匹配「走代理」的请求（带 -x 参数）。
+#   代理候选的 URL 与直连相同（只是多一个 -x），靠 URL 分不开。
+#
+# 例：
+#   curl_speed_mock 'https://github.com/*|200|279132|1.0|0' \
+#                   '*ghproxy.imciel.com/*|200|279132|3.0|0' \
+#                   'proxy|200|279132|0.5|0'
+#   → 走代理 0.5 秒最快，直连 1 秒，imciel 3 秒
+#
+# 为什么用完整通配模式而不是子串：镜像的 URL 里也含 "github.com"
+# （形如 https://ghproxy.net/https://github.com/...），
+# 子串匹配分不清直连与镜像。
+#
+# mock 会按请求里的 -w 格式串区分两种输出：
+#   含 size_download → "<code> <bytes> <secs>"（测速用）
+#   否则              → "<code> <secs>"     （首字节探测用）
+curl_speed_mock() {
+  local spec rest code bytes secs rc
+  {
+    printf '#!/bin/sh\n'
+    printf 'url=""\n'
+    printf 'fmt=""\n'
+    printf 'via_proxy=0\n'
+    printf 'while [ $# -gt 0 ]; do\n'
+    printf '  case "$1" in\n'
+    printf '    -w) fmt="$2"; shift 2; continue ;;\n'
+    printf '    -x) via_proxy=1; shift 2; continue ;;\n'
+    printf '    -o|--max-time) shift 2; continue ;;\n'
+    printf '    -s) shift; continue ;;\n'
+    printf '    http*) url="$1"; shift; continue ;;\n'
+    printf '  esac\n'
+    printf '  shift\n'
+    printf 'done\n'
+    printf 'emit() {\n'
+    printf '  case "$fmt" in\n'
+    printf '    *size_download*) printf "%%s %%s %%s" "$1" "$2" "$3" ;;\n'
+    printf '    *) printf "%%s %%s" "$1" "$3" ;;\n'
+    printf '  esac\n'
+    printf '}\n'
+    printf 'if [ "$via_proxy" = "1" ]; then\n'
+    printf '  case "$url" in\n'
+    for spec in "$@"; do
+      rest=${spec#*|}
+      code=${rest%%|*}; rest=${rest#*|}
+      bytes=${rest%%|*}; rest=${rest#*|}
+      secs=${rest%%|*}; rc=${rest##*|}
+      if [ "${spec%%|*}" = "proxy" ]; then
+        printf '    *) emit "%s" "%s" "%s"; exit %s ;;\n' "$code" "$bytes" "$secs" "$rc"
+      fi
+    done
+    printf '  esac\n'
+    printf 'else\n'
+    printf '  case "$url" in\n'
+    for spec in "$@"; do
+      rest=${spec#*|}
+      code=${rest%%|*}; rest=${rest#*|}
+      bytes=${rest%%|*}; rest=${rest#*|}
+      secs=${rest%%|*}; rc=${rest##*|}
+      if [ "${spec%%|*}" != "proxy" ]; then
+        printf '    %s) emit "%s" "%s" "%s"; exit %s ;;\n' \
+          "${spec%%|*}" "$code" "$bytes" "$secs" "$rc"
+      fi
+    done
+    printf '  esac\n'
+    printf 'fi\n'
+    printf 'emit "000" "0" "10"\n'
+    printf 'exit 28\n'
+  } > "$MOCKBIN/curl"
+  chmod +x "$MOCKBIN/curl"
+}

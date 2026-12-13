@@ -11,9 +11,16 @@ load helpers
 }
 
 @test "use default resets per-tool factory policy" {
-  # use default 回到出厂策略（git 镜像 / npm 直连 / pip 镜像）
+  # use default 回到出厂策略（git 实测择优 / npm 直连 / pip 实测择优）
   proxy_up 51081
   nsw_run use proxy
+  # 测速走 mock：否则用例会真的去连网（结果随网络环境变化，用例就不确定了）
+  curl_speed_mock \
+    'https://github.com/*|200|279132|5.0|0' \
+    '*ghproxy.imciel.com/*|200|279132|1.0|0' \
+    'https://pypi.org/simple/*|200|538021|5.0|0' \
+    '*pypi.tuna.tsinghua.edu.cn/*|200|391865|1.0|0'
+
   nsw_run use default
   [ "$status" -eq 0 ]
 
@@ -24,7 +31,7 @@ load helpers
   # 正则要精确到 .insteadof 结尾：写成 'insteadof' 会连 pushInsteadOf 一起匹配
   run git config --global --get-regexp '^url\..*\.insteadof$'
   [ "$status" -eq 0 ]
-  [[ "$output" == *"https://ghproxy.net/https://github.com/"* ]]
+  [[ "$output" == *"ghproxy.imciel.com"* ]]
 
   run npm config get proxy
   [ "$output" = "null" ]
@@ -56,6 +63,12 @@ load helpers
 @test "status reports both intent and effective channel" {
   # status 同时反映意图与实际通道
   proxy_up 51081
+  curl_speed_mock \
+    'https://github.com/*|200|279132|5.0|0' \
+    '*ghproxy.imciel.com/*|200|279132|1.0|0' \
+    'https://pypi.org/simple/*|200|538021|5.0|0' \
+    '*pypi.tuna.tsinghua.edu.cn/*|200|391865|1.0|0'
+
   nsw_run use default
   nsw_run status
   # 失败时把退出码与输出打出来：断言挂了却看不到实际输出，排查全靠猜
@@ -70,12 +83,14 @@ load helpers
   [[ "$output" == *"npm"* ]]
   [[ "$output" == *"off"* ]]
   [[ "$output" == *"pip"* ]]
+  # auto 通道标出「实测择优」
+  [[ "$output" == *"实测择优"* ]]
 }
 
 @test "status stops reporting proxy as available after shutdown" {
   # 代理被关掉后 status 不再把 proxy 报成可用（配置与实际脱节）
   proxy_up 51081
-  nsw_run use auto              # auto 在下发时解析为 proxy，写入 http.proxy
+  nsw_run use proxy               # 写入 http.proxy
 
   # 代理客户端退出：PAC 消失、端口也不再监听，但 gitconfig 里仍写着 proxy
   proxy_down 51081
@@ -83,7 +98,6 @@ load helpers
   [ "$status" -eq 0 ]
   [[ "$output" == *"proxy!"* ]]
   [[ "$output" == *"端口无响应"* ]]
-  [[ "$output" == *"auto→mirror"* ]]
   [[ "$output" == *"nsw use default"* ]]
 }
 
@@ -91,6 +105,10 @@ load helpers
   # nsw clone 一次性自动选路，不受通道配置影响
   proxy_up 51081
   nsw_run use off git           # 配置成直连也不影响 clone 的选路
+  curl_speed_mock \
+    'https://github.com/*|200|279132|5.0|0' \
+    '*ghproxy.imciel.com/*|200|279132|1.0|0' \
+    'proxy|200|279132|0.5|0'
 
   git init -q --bare "$BATS_TEST_TMPDIR/src.git"
   run "$(nsw_bin)" clone "file://$BATS_TEST_TMPDIR/src.git" "$BATS_TEST_TMPDIR/dst"
@@ -99,9 +117,12 @@ load helpers
   [ -d "$BATS_TEST_TMPDIR/dst/.git" ]
 }
 
-@test "nsw clone uses mirror channel when proxy is down" {
-  # 代理未运行时 nsw clone 走镜像通道
+@test "nsw clone uses a working route when proxy is down" {
+  # 代理未运行时 nsw clone 仍要选到一条能走的路
   proxy_down 51081
+  curl_speed_mock \
+    'https://github.com/*|200|279132|5.0|0' \
+    '*ghproxy.imciel.com/*|200|279132|1.0|0'
 
   git init -q --bare "$BATS_TEST_TMPDIR/src.git"
   run "$(nsw_bin)" clone "file://$BATS_TEST_TMPDIR/src.git" "$BATS_TEST_TMPDIR/dst"
@@ -109,11 +130,14 @@ load helpers
   [[ "$output" == *"镜像"* ]]
 }
 
-@test "mirror channel clone clears leftover proxy settings" {
-  # mirror 通道克隆时显式清空残留代理（避免被已关闭的代理带走）
+@test "clone clears leftover proxy settings" {
+  # 克隆时显式清空残留代理（避免被已关闭的代理带走）
   proxy_up 51081
   nsw_run use proxy            # 写入 http.proxy，随后代理退出，配置残留
   proxy_down 51081             # 代理退出，但 gitconfig 里还留着 http.proxy
+  curl_speed_mock \
+    'https://github.com/*|200|279132|5.0|0' \
+    '*ghproxy.imciel.com/*|200|279132|1.0|0'
 
   git init -q --bare "$BATS_TEST_TMPDIR/src.git"
 
@@ -128,27 +152,26 @@ EOF
 
   run "$(nsw_bin)" clone "file://$BATS_TEST_TMPDIR/src.git" "$BATS_TEST_TMPDIR/dst"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"镜像"* ]]
 
   run grep -c 'http.proxy=' "$BATS_TEST_TMPDIR/git-args"
   [ "$status" -eq 0 ]
   [ "$output" -ge 1 ]
 }
 
-@test "bench returns 0 when some channels are unavailable" {
-  # bench 在部分通道不可用时返回 0（代理关闭属正常状态）
+@test "bench returns 0 when some routes are unavailable" {
+  # bench 在部分路线不可用时返回 0（代理关闭属正常状态）
   proxy_down 51081
-  curl_mock "200 0.120000"
+  curl_speed_mock 'https://github.com/*|200|279132|1.0|0'
 
   nsw_run bench
   [ "$status" -eq 0 ]
-  [[ "$output" == *"3/4 个通道可用"* ]]
+  [[ "$output" == *"条路线可用"* ]]
 }
 
-@test "bench returns 1 when all channels are unavailable" {
-  # bench 在所有通道都不可用时返回 1
+@test "bench returns 1 when all routes are unavailable" {
+  # bench 在所有路线都不可用时返回 1
   proxy_down 51081
-  curl_mock "000 0.000000"
+  curl_speed_mock '*|000|0|10|28'
 
   nsw_run bench
   [ "$status" -eq 1 ]
@@ -169,6 +192,12 @@ EOF
 @test "doctor passes when configuration is consistent" {
   # doctor 在配置一致时通过
   proxy_up 51081
+  curl_speed_mock \
+    'https://github.com/*|200|279132|5.0|0' \
+    '*ghproxy.imciel.com/*|200|279132|1.0|0' \
+    'https://pypi.org/simple/*|200|538021|5.0|0' \
+    '*pypi.tuna.tsinghua.edu.cn/*|200|391865|1.0|0'
+
   nsw_run use default
 
   nsw_run doctor

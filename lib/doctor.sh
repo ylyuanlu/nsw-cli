@@ -70,8 +70,11 @@ nsw_cmd_doctor() {
     intent=$(nsw_config_tool_or_default "$tool")
     raw=$("nsw_adapter_${tool}_detect" 2>/dev/null)
     ch=${raw%%:*}
-    if [ "$tool" = "npm" ] && [ "$intent" = "off" ] && [ "$ch" = "proxy" ]; then
-      nsw_warn "npm 配置为直连但仍残留代理设置（实测会慢 7 倍）→ 执行 nsw use off npm"
+    if [ "$intent" = "auto" ]; then
+      # auto 是「实测择优」，落到直连 / 镜像 / 代理都正常（由当下那次实测决定）
+      nsw_ok "$tool 配置（auto，实测择优）与实际（${raw:-off}）一致"
+    elif [ "$intent" = "off" ] && [ "$ch" != "off" ]; then
+      nsw_warn "$tool 配置为直连但实际走的是 ${raw} → 执行 nsw use off $tool"
       problems=$((problems + 1))
     elif [ "$intent" = "mirror" ] && [ "$ch" != "mirror" ]; then
       nsw_warn "$tool 配置为 mirror 但实际未走镜像 → 执行 nsw use mirror $tool"

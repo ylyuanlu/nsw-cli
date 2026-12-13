@@ -81,8 +81,11 @@ function Invoke-NswDoctor {
         }
         $ch = $raw.Split(':')[0]
 
-        if ($tool -eq 'npm' -and $intent -eq 'off' -and $ch -eq 'proxy') {
-            Write-NswWarn 'npm 配置为直连但仍残留代理设置（实测会慢 7 倍）→ 执行 nsw use off npm'
+        if ($intent -eq 'auto') {
+            # auto 是「实测择优」，落到直连 / 镜像 / 代理都正常（由当下那次实测决定）
+            Write-NswOk "$tool 配置（auto，实测择优）与实际（$(if ($raw) { $raw } else { 'off' })）一致"
+        } elseif ($intent -eq 'off' -and $ch -ne 'off') {
+            Write-NswWarn "$tool 配置为直连但实际走的是 $raw → 执行 nsw use off $tool"
             $problems++
         } elseif ($intent -eq 'mirror' -and $ch -ne 'mirror') {
             Write-NswWarn "$tool 配置为 mirror 但实际未走镜像 → 执行 nsw use mirror $tool"
